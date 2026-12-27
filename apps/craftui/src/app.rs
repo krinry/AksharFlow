@@ -13,33 +13,47 @@ use crate::widgets::{
 };
 
 fn build_akshar_theme(dark: bool) -> ThemeTokens {
-    let mut t = if dark {
-        ThemeTokens::dark()
-    } else {
-        ThemeTokens::light()
-    };
+    let seed = Color::rgb(245, 158, 11);
+    let mut t = ThemeTokens::material3(
+        seed,
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+    );
     if dark {
         t.background = Color::rgb(15, 23, 42);
         t.surface = Color::rgb(30, 41, 59);
         t.surface_variant = Color::rgb(51, 65, 85);
+        t.surface_container = Color::rgb(23, 33, 52);
         t.primary = Color::rgb(245, 158, 11);
         t.on_primary = Color::rgb(15, 23, 42);
         t.primary_container = Color::rgb(69, 26, 3);
+        t.on_primary_container = Color::rgb(253, 230, 138);
+        t.secondary_container = Color::rgb(51, 65, 85);
+        t.on_secondary_container = Color::rgb(241, 245, 249);
         t.text_primary = Color::rgb(241, 245, 249);
         t.text_secondary = Color::rgb(148, 163, 184);
         t.border = Color::rgb(71, 85, 105);
+        t.outline = Color::rgb(100, 116, 139);
         t.danger = Color::rgb(248, 113, 113);
         t.on_error = Color::rgb(15, 23, 42);
     } else {
         t.background = Color::rgb(248, 250, 252);
         t.surface = Color::WHITE;
         t.surface_variant = Color::rgb(241, 245, 249);
+        t.surface_container = Color::rgb(241, 245, 249);
         t.primary = Color::rgb(180, 83, 9);
         t.on_primary = Color::WHITE;
         t.primary_container = Color::rgb(254, 243, 199);
+        t.on_primary_container = Color::rgb(120, 53, 15);
+        t.secondary_container = Color::rgb(226, 232, 240);
+        t.on_secondary_container = Color::rgb(15, 23, 42);
         t.text_primary = Color::rgb(15, 23, 42);
         t.text_secondary = Color::rgb(71, 85, 105);
         t.border = Color::rgb(203, 213, 225);
+        t.outline = Color::rgb(148, 163, 184);
         t.danger = Color::rgb(185, 28, 28);
         t.on_error = Color::WHITE;
     }
@@ -55,7 +69,10 @@ pub fn mount_aksharflow_app(
 ) -> (NodeId, Rc<RefCell<AppCore>>) {
     register_bundled_fonts(tree);
 
-    let revision = cx.signal(0u64);
+    let stage_rev = cx.signal(0u64);
+    let kb_rev = cx.signal(0u64);
+    let game_rev = cx.signal(0u64);
+    let chart_rev = cx.signal(0u64);
     let tab_sig = cx.signal(StudioTab::Adaptive as usize);
     let zen_sig = cx.signal(false);
     let mode_sig = cx.signal(PracticeMode::Adaptive);
@@ -79,8 +96,12 @@ pub fn mount_aksharflow_app(
 
     let theme_sig = tree.theme_signal;
     let core = Rc::new(RefCell::new(AppCore::new(
+        cx,
         engine,
-        revision,
+        stage_rev,
+        kb_rev,
+        game_rev,
+        chart_rev,
         tab_sig,
         zen_sig,
         mode_sig,
@@ -93,6 +114,7 @@ pub fn mount_aksharflow_app(
         analytics_panel.clone(),
         modals.clone(),
     )));
+    core.borrow_mut().self_weak = Some(Rc::downgrade(&core));
 
     {
         let initial_dark = core.borrow().theme_dark;
@@ -206,10 +228,10 @@ pub fn mount_aksharflow_app(
         move || c.borrow_mut().start_weak_key_drill()
     });
 
-    {
-        let m = modals.clone();
-        modals.set_on_dismiss_toast(move || m.show_unlock_toast.set(false));
-    }
+    modals.set_on_dismiss_toast({
+        let c = Rc::clone(&core);
+        move |id| c.borrow_mut().dismiss_toast(id)
+    });
     modals.set_on_lesson_back_map({
         let c = Rc::clone(&core);
         move || c.borrow_mut().back_to_jungle_map()
@@ -250,15 +272,16 @@ pub fn mount_aksharflow_app(
     // Custom interactive widgets
     let stage_id = tree.custom_widget(
         cx,
-        TypingStageWidget {
-            core: Rc::clone(&core),
-        },
+        TypingStageWidget::new(Rc::clone(&core)),
         LayoutStyle::column().with_size(pct(100), dp(196)),
     );
     let keyboard_id = tree.custom_widget(
         cx,
         VirtualKeyboardWidget::new(Rc::clone(&core)),
-        LayoutStyle::column().with_flex_grow(1.0),
+        LayoutStyle::column()
+            .with_size(dp(460), dp(232))
+            .with_min_size(dp(320), dp(232))
+            .with_flex_grow(1.0),
     );
     let finger_id = tree.custom_widget(
         cx,
@@ -282,13 +305,22 @@ pub fn mount_aksharflow_app(
         LayoutStyle::column().with_size(pct(100), dp(170)),
     );
 
-    // Repaint custom widgets whenever core state revision updates
+    // Fine-grained PAINT-only dirty triggers per custom widget
     cx.effect(move || {
-        let _ = revision.get();
+        let _ = stage_rev.get();
         mark_node_dirty(stage_id, DirtyFlags::PAINT);
+    });
+    cx.effect(move || {
+        let _ = kb_rev.get();
         mark_node_dirty(keyboard_id, DirtyFlags::PAINT);
         mark_node_dirty(finger_id, DirtyFlags::PAINT);
+    });
+    cx.effect(move || {
+        let _ = game_rev.get();
         mark_node_dirty(balloon_id, DirtyFlags::PAINT);
+    });
+    cx.effect(move || {
+        let _ = chart_rev.get();
         mark_node_dirty(chart_id, DirtyFlags::PAINT);
     });
 
@@ -297,7 +329,7 @@ pub fn mount_aksharflow_app(
     tree.set_layout(
         kb_row,
         LayoutStyle::row()
-            .with_size(pct(100), auto())
+            .with_size(pct(100), dp(232))
             .with_gap(12.0),
     );
     tree.append_child(kb_row, keyboard_id);
@@ -401,26 +433,6 @@ pub fn mount_aksharflow_app(
     tree.append_child(root_stack, modals_node);
     tree.set_root(root_stack);
     tree.set_focus(Some(stage_id), true);
-
-    // 1-second timer for Exam Mode countdown
-    let _exam_timer = cx.interval(1000, {
-        let c = Rc::clone(&core);
-        move || {
-            if let Ok(mut guard) = c.try_borrow_mut() {
-                guard.tick_exam_1s();
-            }
-        }
-    });
-
-    // ~60 FPS timer driving Balloon Pop Mini-Game when active
-    let _game_timer = cx.interval(16, {
-        let c = Rc::clone(&core);
-        move || {
-            if let Ok(mut guard) = c.try_borrow_mut() {
-                guard.tick_game_frame(16.0);
-            }
-        }
-    });
 
     (root_stack, core)
 }

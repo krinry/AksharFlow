@@ -32,40 +32,23 @@ export struct WeakKeyRow {
     confidence_text: string = "",
 }
 
-export struct SessionHistoryRow {
-    mode: string = "",
-    wpm: string = "",
-    accuracy: string = "",
-    kph: string = "",
-    errors: string = "",
-}
-
 export component AksharTopBar {
     in-out property <string> app_title: "AksharFlow";
     in-out property <string> app_sub: "Offline Adaptive & 700-Lesson Studio";
+    in-out property <string> version_badge: "v2.0";
     in-out property <bool> zen_mode: false;
     in-out property <bool> is_analytics: false;
 
-    in-out property <bool> is_tab_jungle: false;
-    in-out property <bool> is_tab_adaptive: true;
-    in-out property <bool> is_tab_exam: false;
-    in-out property <bool> is_tab_analytics: false;
+    in-out property <[string]> mode_tabs: ["Jungle 700", "Adaptive", "Exam", "Analytics"];
+    in-out property <int> active_tab_idx: 1;
 
-    in-out property <string> label_jungle: "Jungle Journey";
-    in-out property <string> label_adaptive: "Smart Adaptive";
-    in-out property <string> label_exam: "Exam Mode";
-    in-out property <string> label_analytics: "Analytics";
+    in-out property <[string]> layout_options: ["EN · QWERTY", "HI · InScript", "HI · Remington"];
+    in-out property <int> active_layout_idx: 0;
 
-    in-out property <bool> is_qwerty: true;
-    in-out property <bool> is_inscript: false;
-    in-out property <bool> is_remington: false;
-
-    in-out property <string> sound_label: "Sound: Brown";
+    in-out property <string> sound_label: "Audio: brown";
     in-out property <string> lang_label: "EN";
-    in-out property <string> theme_label: "Light";
-    in-out property <string> zen_label: "Zen";
+    in-out property <string> theme_icon: "sun";
     in-out property <string> exit_zen_label: "Exit Zen";
-    in-out property <string> settings_label: "Settings";
 
     callback on_select_tab(int);
     callback on_select_layout(int);
@@ -84,139 +67,147 @@ export component AksharTopBar {
             padding_y: 8dp;
             justify: End;
 
-            Button {
+            TonalButton {
                 text: exit_zen_label;
-                background: Theme.surface_variant;
-                foreground: Theme.text_primary;
-                border_radius: 8dp;
+                cursor: Pointer;
                 on_tap => { on_toggle_zen(); }
             }
-        } else : Row {
+        } else : Column {
             width: 100%;
-            background: Theme.surface;
-            border_width: 1dp;
-            border_color: Theme.border;
-            padding_x: 14dp;
-            padding_y: 8dp;
-            gap: 10dp;
-            align: Center;
-            justify: SpaceBetween;
 
-            Column {
-                gap: 1dp;
-                Text {
-                    text: app_title;
-                    font_size: 16;
-                    font_weight: Bold;
-                    color: Theme.text_primary;
+            Row {
+                width: 100%;
+                height: 60dp;
+                background: Theme.surface;
+                padding_x: 16dp;
+                padding_y: 8dp;
+                gap: 12dp;
+                align: Center;
+                justify: SpaceBetween;
+
+                // Left: Brand emblem, title & version pill
+                Row {
+                    gap: 10dp;
+                    align: Center;
+
+                    Container {
+                        width: 34dp;
+                        height: 34dp;
+                        background: Theme.primary;
+                        border_radius: 10dp;
+                        align: Center;
+                        justify: Center;
+
+                        Icon {
+                            svg: "text";
+                            size: 18;
+                            color: Theme.on_primary;
+                        }
+                    }
+
+                    Column {
+                        gap: 1dp;
+                        Row {
+                            gap: 8dp;
+                            align: Center;
+                            Text {
+                                text: app_title;
+                                font_size: 16;
+                                font_weight: Bold;
+                                color: Theme.text_primary;
+                            }
+                            Text {
+                                text: "अक्षर-फ्लो";
+                                font_size: 12;
+                                font_weight: SemiBold;
+                                color: Theme.text_secondary;
+                            }
+                            Badge {
+                                label: version_badge;
+                                icon: "star";
+                                background: Theme.primary_container;
+                                color: Theme.primary;
+                            }
+                        }
+                        Text {
+                            text: app_sub;
+                            font_size: 11;
+                            color: Theme.text_secondary;
+                        }
+                    }
                 }
-                Text {
-                    text: app_sub;
-                    font_size: 11;
-                    color: Theme.text_secondary;
+
+                // Center: Animated CraftUI SegmentedControl studio switcher
+                SegmentedControl {
+                    width: 380dp;
+                    height: 36dp;
+                    items: mode_tabs;
+                    selected: active_tab_idx;
+                    on_change => { on_select_tab(index); }
+                }
+
+                // Right: Layout selector + compact audio/lang + native IconButtons
+                Row {
+                    gap: 6dp;
+                    align: Center;
+
+                    Select {
+                        width: 146dp;
+                        height: 36dp;
+                        options: layout_options;
+                        selected: active_layout_idx;
+                        placeholder: "Layout";
+                        on_change => { on_select_layout(index); }
+                    }
+
+                    Button {
+                        text: sound_label;
+                        background: Theme.surface_variant;
+                        foreground: Theme.text_primary;
+                        border_radius: 10dp;
+                        padding_x: 10dp;
+                        padding_y: 8dp;
+                        font_size: 12;
+                        cursor: Pointer;
+                        on_tap => { on_cycle_sound(); }
+                    }
+
+                    Button {
+                        text: lang_label;
+                        background: Theme.surface_variant;
+                        foreground: Theme.text_primary;
+                        border_radius: 10dp;
+                        padding_x: 10dp;
+                        padding_y: 8dp;
+                        font_size: 12;
+                        font_weight: Bold;
+                        cursor: Pointer;
+                        on_tap => { on_toggle_lang(); }
+                    }
+
+                    TonalIconButton {
+                        icon: theme_icon;
+                        cursor: Pointer;
+                        on_tap => { on_toggle_theme(); }
+                    }
+
+                    TonalIconButton {
+                        icon: "tools";
+                        cursor: Pointer;
+                        on_tap => { on_open_settings(); }
+                    }
+
+                    if !is_analytics : TonalIconButton {
+                        icon: "aperture";
+                        cursor: Pointer;
+                        on_tap => { on_toggle_zen(); }
+                    }
                 }
             }
 
-            Row {
-                gap: 4dp;
-                align: Center;
-
-                Button {
-                    text: label_jungle;
-                    background: is_tab_jungle ? Theme.primary : Theme.surface_variant;
-                    foreground: is_tab_jungle ? Theme.on_primary : Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_select_tab(0); }
-                }
-                Button {
-                    text: label_adaptive;
-                    background: is_tab_adaptive ? Theme.primary : Theme.surface_variant;
-                    foreground: is_tab_adaptive ? Theme.on_primary : Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_select_tab(1); }
-                }
-                Button {
-                    text: label_exam;
-                    background: is_tab_exam ? Theme.primary : Theme.surface_variant;
-                    foreground: is_tab_exam ? Theme.on_primary : Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_select_tab(2); }
-                }
-                Button {
-                    text: label_analytics;
-                    background: is_tab_analytics ? Theme.primary : Theme.surface_variant;
-                    foreground: is_tab_analytics ? Theme.on_primary : Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_select_tab(3); }
-                }
-            }
-
-            Row {
-                gap: 4dp;
-                align: Center;
-
-                Button {
-                    text: "QWERTY";
-                    background: is_qwerty ? Theme.primary_container : Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_select_layout(0); }
-                }
-                Button {
-                    text: "InScript";
-                    background: is_inscript ? Theme.primary_container : Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_select_layout(1); }
-                }
-                Button {
-                    text: "Remington";
-                    background: is_remington ? Theme.primary_container : Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_select_layout(2); }
-                }
-            }
-
-            Row {
-                gap: 6dp;
-                align: Center;
-
-                Button {
-                    text: sound_label;
-                    background: Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_cycle_sound(); }
-                }
-                Button {
-                    text: lang_label;
-                    background: Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_toggle_lang(); }
-                }
-                Button {
-                    text: theme_label;
-                    background: Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_toggle_theme(); }
-                }
-                Button {
-                    text: settings_label;
-                    background: Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_open_settings(); }
-                }
-                if !is_analytics : Button {
-                    text: zen_label;
-                    background: Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
-                    on_tap => { on_toggle_zen(); }
-                }
+            HorizontalDivider {
+                thickness: 1;
+                color: Theme.border;
             }
         }
     }
@@ -252,23 +243,25 @@ export component AksharMetricsBar {
             background: Theme.surface;
             border_width: 1dp;
             border_color: Theme.border;
-            border_radius: 10dp;
-            padding_x: 12dp;
+            border_radius: 12dp;
+            padding_x: 14dp;
             padding_y: 8dp;
             justify: SpaceBetween;
             align: Center;
 
-            Text {
-                text: lesson_header;
-                font_size: 13;
-                font_weight: SemiBold;
-                color: Theme.text_primary;
+            Row {
+                gap: 8dp;
+                align: Center;
+                Icon { svg: "map"; size: 16; color: Theme.primary; }
+                Text {
+                    text: lesson_header;
+                    font_size: 13;
+                    font_weight: SemiBold;
+                    color: Theme.text_primary;
+                }
             }
-            Button {
+            OutlinedButton {
                 text: back_map_label;
-                background: Theme.surface_variant;
-                foreground: Theme.text_primary;
-                border_radius: 8dp;
                 on_tap => { on_back_to_map(); }
             }
         }
@@ -279,69 +272,94 @@ export component AksharMetricsBar {
             justify: SpaceBetween;
             gap: 8dp;
 
+            // Unified quiet metrics strip
             Row {
-                gap: 8dp;
+                background: Theme.surface;
+                border_width: 1dp;
+                border_color: Theme.border;
+                border_radius: 12dp;
+                padding_x: 6dp;
+                padding_y: 4dp;
+                gap: 2dp;
                 align: Center;
 
                 Row {
-                    background: Theme.surface;
-                    border_width: 1dp;
-                    border_color: Theme.border;
-                    border_radius: 8dp;
                     padding_x: 10dp;
-                    padding_y: 6dp;
+                    padding_y: 4dp;
                     gap: 6dp;
                     align: Center;
-                    Text { text: "NET WPM"; font_size: 11; color: Theme.text_secondary; }
+                    Text { text: "Net WPM"; font_size: 11; color: Theme.text_secondary; }
                     Text { text: net_wpm; font_size: 16; font_weight: Bold; color: Theme.primary; }
                 }
-                Row {
-                    background: Theme.surface;
-                    border_width: 1dp;
-                    border_color: Theme.border;
-                    border_radius: 8dp;
-                    padding_x: 10dp;
-                    padding_y: 6dp;
-                    gap: 6dp;
-                    align: Center;
-                    Text { text: "GROSS"; font_size: 11; color: Theme.text_secondary; }
-                    Text { text: gross_wpm; font_size: 15; font_weight: Bold; color: Theme.text_primary; }
+
+                VerticalDivider {
+                    thickness: 1;
+                    color: Theme.border;
                 }
+
                 Row {
-                    background: Theme.surface;
-                    border_width: 1dp;
-                    border_color: Theme.border;
-                    border_radius: 8dp;
                     padding_x: 10dp;
-                    padding_y: 6dp;
+                    padding_y: 4dp;
                     gap: 6dp;
                     align: Center;
-                    Text { text: "ACC"; font_size: 11; color: Theme.text_secondary; }
-                    Text { text: accuracy; font_size: 15; font_weight: Bold; color: Theme.text_primary; }
+                    Text { text: "Gross"; font_size: 11; color: Theme.text_secondary; }
+                    Text { text: gross_wpm; font_size: 15; font_weight: SemiBold; color: Theme.text_primary; }
                 }
-                Row {
-                    background: Theme.surface;
-                    border_width: 1dp;
-                    border_color: Theme.border;
-                    border_radius: 8dp;
-                    padding_x: 10dp;
-                    padding_y: 6dp;
-                    gap: 6dp;
-                    align: Center;
-                    Text { text: "LINE"; font_size: 11; color: Theme.text_secondary; }
-                    Text { text: line_label; font_size: 14; font_weight: SemiBold; color: Theme.text_primary; }
+
+                VerticalDivider {
+                    thickness: 1;
+                    color: Theme.border;
                 }
+
                 Row {
-                    background: Theme.surface;
-                    border_width: 1dp;
-                    border_color: Theme.border;
-                    border_radius: 8dp;
                     padding_x: 10dp;
-                    padding_y: 6dp;
+                    padding_y: 4dp;
                     gap: 6dp;
                     align: Center;
-                    Text { text: "TIME"; font_size: 11; color: Theme.text_secondary; }
-                    Text { text: time_label; font_size: 14; font_weight: SemiBold; color: Theme.text_primary; }
+                    Text { text: "Accuracy"; font_size: 11; color: Theme.text_secondary; }
+                    Text { text: accuracy; font_size: 15; font_weight: SemiBold; color: Theme.text_primary; }
+                }
+
+                VerticalDivider {
+                    thickness: 1;
+                    color: Theme.border;
+                }
+
+                Row {
+                    padding_x: 10dp;
+                    padding_y: 4dp;
+                    gap: 6dp;
+                    align: Center;
+                    Text { text: "Consistency"; font_size: 11; color: Theme.text_secondary; }
+                    Text { text: consistency; font_size: 14; color: Theme.text_primary; }
+                }
+
+                VerticalDivider {
+                    thickness: 1;
+                    color: Theme.border;
+                }
+
+                Row {
+                    padding_x: 10dp;
+                    padding_y: 4dp;
+                    gap: 6dp;
+                    align: Center;
+                    Text { text: "Line"; font_size: 11; color: Theme.text_secondary; }
+                    Text { text: line_label; font_size: 14; color: Theme.text_primary; }
+                }
+
+                VerticalDivider {
+                    thickness: 1;
+                    color: Theme.border;
+                }
+
+                Row {
+                    padding_x: 10dp;
+                    padding_y: 4dp;
+                    gap: 6dp;
+                    align: Center;
+                    Text { text: "Time"; font_size: 11; color: Theme.text_secondary; }
+                    Text { text: time_label; font_size: 14; color: Theme.text_primary; }
                 }
             }
 
@@ -349,25 +367,20 @@ export component AksharMetricsBar {
                 gap: 8dp;
                 align: Center;
 
-                if show_caps_warning : Row {
-                    background: #92400E;
-                    border_radius: 8dp;
-                    padding_x: 10dp;
-                    padding_y: 6dp;
-                    Text { text: caps_text; font_size: 12; font_weight: SemiBold; color: #FEF3C7; }
+                if show_caps_warning : Badge {
+                    label: caps_text;
+                    icon: "warning";
+                    background: Theme.danger;
+                    color: Theme.on_error;
                 }
-                if show_pending_ime : Row {
+                if show_pending_ime : Badge {
+                    label: pending_ime_text;
+                    icon: "edit";
                     background: Theme.primary_container;
-                    border_radius: 8dp;
-                    padding_x: 10dp;
-                    padding_y: 6dp;
-                    Text { text: pending_ime_text; font_size: 13; font_weight: Bold; color: Theme.text_primary; }
+                    color: Theme.primary;
                 }
-                if show_restart : Button {
+                if show_restart : TonalButton {
                     text: restart_label;
-                    background: Theme.surface_variant;
-                    foreground: Theme.text_primary;
-                    border_radius: 8dp;
                     on_tap => { on_restart(); }
                 }
             }
@@ -378,6 +391,7 @@ export component AksharMetricsBar {
 export component AksharUnlockStrip {
     in-out property <string> summary_text: "Unlocked: 0/0";
     in-out property <string> threshold_text: "Target 85% confidence";
+    in-out property <float> unlock_progress: 0.0;
     in-out property <[KeyChipItem]> chips: [];
 
     Column {
@@ -387,7 +401,7 @@ export component AksharUnlockStrip {
         border_color: Theme.border;
         border_radius: 12dp;
         padding: 10dp;
-        gap: 8dp;
+        gap: 6dp;
 
         Row {
             width: 100%;
@@ -397,19 +411,26 @@ export component AksharUnlockStrip {
             Text { text: threshold_text; font_size: 11; color: Theme.text_secondary; }
         }
 
+        ProgressIndicator {
+            width: 100%;
+            height: 5dp;
+            progress: unlock_progress;
+            color: Theme.primary;
+        }
+
         VirtualGrid {
             width: 100%;
-            height: 76dp;
+            height: 70dp;
             columns: 14;
-            item_extent: 34dp;
+            item_extent: 32dp;
             for chip in chips : Column {
                 padding: 2dp;
                 Column {
                     width: 100%;
-                    height: 30dp;
-                    background: chip.mastered ? #065F46 : (chip.weak_focus ? #78350F : (chip.unlocked ? Theme.surface_variant : Theme.background));
+                    height: 28dp;
+                    background: chip.weak_focus ? Theme.primary_container : (chip.mastered ? Theme.surface_variant : (chip.unlocked ? Theme.surface : Theme.background));
                     border_width: 1dp;
-                    border_color: chip.weak_focus ? Theme.primary : Theme.border;
+                    border_color: chip.weak_focus ? Theme.primary : (chip.mastered ? Theme.primary : Theme.border);
                     border_radius: 6dp;
                     align: Center;
                     justify: Center;
@@ -417,7 +438,7 @@ export component AksharUnlockStrip {
                         text: chip.label;
                         font_size: 12;
                         font_weight: SemiBold;
-                        color: chip.unlocked ? Theme.text_primary : Theme.text_secondary;
+                        color: chip.weak_focus ? Theme.primary : (chip.unlocked ? Theme.text_primary : Theme.text_secondary);
                     }
                 }
             }
@@ -460,18 +481,24 @@ export component AksharJunglePanel {
 
             Column {
                 gap: 4dp;
-                Text { text: title; font_size: 18; font_weight: Bold; color: Theme.text_primary; }
+                Row {
+                    gap: 8dp;
+                    align: Center;
+                    Icon { svg: "map"; size: 18; color: Theme.primary; }
+                    Text { text: title; font_size: 18; font_weight: Bold; color: Theme.text_primary; }
+                    Badge {
+                        label: progress_summary;
+                        icon: "star";
+                        background: Theme.primary_container;
+                        color: Theme.primary;
+                    }
+                }
                 Text { text: subtitle; font_size: 12; color: Theme.text_secondary; }
-                Text { text: progress_summary; font_size: 12; font_weight: SemiBold; color: Theme.primary; }
             }
 
-            Button {
+            FilledButton {
                 text: continue_label;
-                background: Theme.primary;
-                foreground: Theme.on_primary;
-                border_radius: 10dp;
-                padding_x: 16dp;
-                padding_y: 10dp;
+                cursor: Pointer;
                 on_tap => { on_continue_next(); }
             }
         }
@@ -551,9 +578,9 @@ export component AksharJunglePanel {
                         Column {
                             width: 100%;
                             height: 78dp;
-                            background: lesson.is_next ? Theme.primary_container : (lesson.passed ? #064E3B : Theme.background);
+                            background: lesson.is_next ? Theme.primary_container : (lesson.passed ? Theme.surface_variant : Theme.surface);
                             border_width: 1dp;
-                            border_color: lesson.is_next ? Theme.primary : Theme.border;
+                            border_color: lesson.is_next ? Theme.primary : (lesson.passed ? Theme.primary : Theme.border);
                             border_radius: 10dp;
                             padding: 8dp;
                             justify: SpaceBetween;
@@ -613,15 +640,22 @@ export component AksharExamBar {
             Row {
                 gap: 6dp;
                 align: Center;
-                Tabs {
-                    width: 240dp;
-                    tabs: ["1m", "2m", "5m", "10m", "15m"];
-                    active: duration_idx;
+                SegmentedControl {
+                    width: 215dp;
+                    height: 34dp;
+                    items: ["1m", "2m", "5m", "10m", "15m"];
+                    selected: duration_idx;
                     on_change => { on_duration_index(index); }
                 }
-                Button { text: "<"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { on_prev_passage(); } }
+                TonalIconButton {
+                    icon: "chevron_left";
+                    on_tap => { on_prev_passage(); }
+                }
                 Text { text: passage_label; font_size: 13; font_weight: SemiBold; color: Theme.text_primary; }
-                Button { text: ">"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { on_next_passage(); } }
+                TonalIconButton {
+                    icon: "chevron_right";
+                    on_tap => { on_next_passage(); }
+                }
             }
 
             Row {
@@ -629,13 +663,17 @@ export component AksharExamBar {
                 align: Center;
                 Switch {
                     checked <=> strict_no_backspace;
-                    label: "Strict (No Backspace)";
+                    label: "Strict";
                     on_change => { on_toggle_strict(checked); }
                 }
-                Text { text: remaining_label; font_size: 16; font_weight: Bold; color: Theme.primary; }
-                Button { text: "Add Custom"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { on_toggle_custom_form(); } }
-                Button { text: "Reset"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { on_reset_exam(); } }
-                Button { text: "Finish"; background: Theme.primary; foreground: Theme.on_primary; on_tap => { on_finish_exam(); } }
+                Badge {
+                    label: remaining_label;
+                    background: Theme.primary_container;
+                    color: Theme.primary;
+                }
+                TonalButton { text: "Add Custom"; on_tap => { on_toggle_custom_form(); } }
+                OutlinedButton { text: "Reset"; on_tap => { on_reset_exam(); } }
+                FilledButton { text: "Finish"; on_tap => { on_finish_exam(); } }
             }
         }
 
@@ -661,8 +699,8 @@ export component AksharExamBar {
                 width: 100%;
                 justify: End;
                 gap: 8dp;
-                Button { text: "Cancel"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { on_toggle_custom_form(); } }
-                Button { text: "Save Passage"; background: Theme.primary; foreground: Theme.on_primary; on_tap => { on_save_custom(); } }
+                OutlinedButton { text: "Cancel"; on_tap => { on_toggle_custom_form(); } }
+                FilledButton { text: "Save Passage"; on_tap => { on_save_custom(); } }
             }
         }
     }
@@ -676,7 +714,8 @@ export component AksharAnalyticsPanel {
     in-out property <string> total_sessions: "0";
     in-out property <string> unlocked_ratio: "0/0";
     in-out property <[WeakKeyRow]> weak_keys: [];
-    in-out property <[SessionHistoryRow]> recent_sessions: [];
+    in-out property <[[string]]> recent_session_rows: [];
+    in-out property <int> selected_session_row: 0;
 
     callback on_continue_jungle();
     callback on_practice_weak_keys();
@@ -695,16 +734,19 @@ export component AksharAnalyticsPanel {
             justify: SpaceBetween;
             align: Center;
 
-            Column {
-                gap: 4dp;
-                Text { text: "Jungle Journey Mastery"; font_size: 14; font_weight: Bold; color: Theme.text_primary; }
-                Text { text: jungle_summary; font_size: 13; color: Theme.primary; font_weight: SemiBold; }
+            Row {
+                gap: 10dp;
+                align: Center;
+                Icon { svg: "star"; size: 20; color: Theme.primary; }
+                Column {
+                    gap: 3dp;
+                    Text { text: "Jungle Journey Mastery"; font_size: 14; font_weight: Bold; color: Theme.text_primary; }
+                    Text { text: jungle_summary; font_size: 13; color: Theme.primary; font_weight: SemiBold; }
+                }
             }
 
-            Button {
+            FilledButton {
                 text: "Open Jungle Journey";
-                background: Theme.primary;
-                foreground: Theme.on_primary;
                 on_tap => { on_continue_jungle(); }
             }
         }
@@ -757,11 +799,14 @@ export component AksharAnalyticsPanel {
                     width: 100%;
                     justify: SpaceBetween;
                     align: Center;
-                    Text { text: "Top 5 Weakest Keys"; font_size: 14; font_weight: Bold; color: Theme.text_primary; }
-                    Button {
+                    Row {
+                        gap: 6dp;
+                        align: Center;
+                        Text { text: "Top 5 Weakest Keys"; font_size: 14; font_weight: Bold; color: Theme.text_primary; }
+                        Badge { label: "Adaptive"; background: Theme.primary_container; color: Theme.primary; }
+                    }
+                    FilledButton {
                         text: "Practice Weak Keys";
-                        background: Theme.primary;
-                        foreground: Theme.on_primary;
                         on_tap => { on_practice_weak_keys(); }
                     }
                 }
@@ -791,28 +836,14 @@ export component AksharAnalyticsPanel {
 
                 Text { text: "Recent Sessions"; font_size: 14; font_weight: Bold; color: Theme.text_primary; }
 
-                ScrollView {
+                DataTable {
                     width: 100%;
-                    height: 170dp;
-
-                    Column {
-                        width: 100%;
-                        gap: 4dp;
-
-                        for row in recent_sessions : Row {
-                            width: 100%;
-                            background: Theme.background;
-                            border_radius: 6dp;
-                            padding_x: 8dp;
-                            padding_y: 6dp;
-                            justify: SpaceBetween;
-                            Text { text: row.mode; font_size: 12; color: Theme.text_primary; }
-                            Text { text: row.wpm + " WPM"; font_size: 12; font_weight: Bold; color: Theme.primary; }
-                            Text { text: row.accuracy + "%"; font_size: 12; color: Theme.text_primary; }
-                            Text { text: row.kph + " KPH"; font_size: 11; color: Theme.text_secondary; }
-                            Text { text: row.errors + " err"; font_size: 11; color: Theme.text_secondary; }
-                        }
-                    }
+                    height: 185dp;
+                    columns: ["Mode", "WPM", "Acc %", "KPH", "Errors"];
+                    rows: recent_session_rows;
+                    selected <=> selected_session_row;
+                    striped: true;
+                    row_height: 32;
                 }
             }
         }
@@ -820,9 +851,8 @@ export component AksharAnalyticsPanel {
 }
 
 export component AksharModalsOverlay {
-    // Unlock toast
-    in-out property <bool> show_unlock_toast: false;
-    in-out property <string> unlock_toast_text: "";
+    // Native CraftUI ToastHost notifications
+    in-out property <[ToastItem]> toasts: [];
 
     // Lesson complete modal
     in-out property <bool> lesson_modal_open: false;
@@ -845,7 +875,7 @@ export component AksharModalsOverlay {
     in-out property <float> unlock_threshold: 85.0;
     in-out property <string> settings_status: "";
 
-    callback on_dismiss_toast();
+    callback on_dismiss_toast(int);
     callback on_lesson_back_map();
     callback on_lesson_retry();
     callback on_lesson_next();
@@ -860,29 +890,20 @@ export component AksharModalsOverlay {
         width: 100%;
         height: 100%;
 
-        if show_unlock_toast : Row {
-            bottom: 18dp;
-            right: 18dp;
-            background: #065F46;
-            border_radius: 10dp;
-            padding_x: 14dp;
-            padding_y: 10dp;
-            gap: 10dp;
-            align: Center;
-
-            Text { text: unlock_toast_text; font_size: 13; font_weight: SemiBold; color: #ECFDF5; }
-            Button { text: "OK"; background: #047857; foreground: #FFFFFF; on_tap => { on_dismiss_toast(); } }
+        ToastHost {
+            items: toasts;
+            on_dismiss => { on_dismiss_toast(id); }
         }
 
         Modal {
             open <=> lesson_modal_open;
 
             Column {
-                width: 380dp;
+                width: 390dp;
                 background: Theme.surface;
                 border_width: 1dp;
                 border_color: Theme.border;
-                border_radius: 14dp;
+                border_radius: 16dp;
                 padding: 20dp;
                 gap: 12dp;
 
@@ -909,11 +930,11 @@ export component AksharModalsOverlay {
                     width: 100%;
                     justify: SpaceBetween;
                     gap: 8dp;
-                    Button { text: "Back to Map"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { lesson_modal_open = false; on_lesson_back_map(); } }
+                    OutlinedButton { text: "Back to Map"; on_tap => { lesson_modal_open = false; on_lesson_back_map(); } }
                     Row {
                         gap: 8dp;
-                        Button { text: "Retry"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { lesson_modal_open = false; on_lesson_retry(); } }
-                        if can_next_lesson : Button { text: "Next Lesson"; background: Theme.primary; foreground: Theme.on_primary; on_tap => { lesson_modal_open = false; on_lesson_next(); } }
+                        TonalButton { text: "Retry"; on_tap => { lesson_modal_open = false; on_lesson_retry(); } }
+                        if can_next_lesson : FilledButton { text: "Next Lesson"; on_tap => { lesson_modal_open = false; on_lesson_next(); } }
                     }
                 }
             }
@@ -923,11 +944,11 @@ export component AksharModalsOverlay {
             open <=> exam_modal_open;
 
             Column {
-                width: 420dp;
+                width: 430dp;
                 background: Theme.surface;
                 border_width: 1dp;
                 border_color: Theme.border;
-                border_radius: 14dp;
+                border_radius: 16dp;
                 padding: 20dp;
                 gap: 12dp;
 
@@ -939,8 +960,8 @@ export component AksharModalsOverlay {
                     width: 100%;
                     justify: End;
                     gap: 8dp;
-                    Button { text: "Back to Smart Adaptive"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { exam_modal_open = false; on_exam_to_adaptive(); } }
-                    Button { text: "Retry Passage"; background: Theme.primary; foreground: Theme.on_primary; on_tap => { exam_modal_open = false; on_exam_retry(); } }
+                    OutlinedButton { text: "Back to Adaptive"; on_tap => { exam_modal_open = false; on_exam_to_adaptive(); } }
+                    FilledButton { text: "Retry Passage"; on_tap => { exam_modal_open = false; on_exam_retry(); } }
                 }
             }
         }
@@ -949,11 +970,11 @@ export component AksharModalsOverlay {
             open <=> settings_open;
 
             Column {
-                width: 440dp;
+                width: 450dp;
                 background: Theme.surface;
                 border_width: 1dp;
                 border_color: Theme.border;
-                border_radius: 14dp;
+                border_radius: 16dp;
                 padding: 20dp;
                 gap: 12dp;
 
@@ -962,8 +983,10 @@ export component AksharModalsOverlay {
                     justify: SpaceBetween;
                     align: Center;
                     Text { text: "Adaptive Engine & Backup"; font_size: 17; font_weight: Bold; color: Theme.text_primary; }
-                    Button { text: "Close"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { settings_open = false; } }
+                    TonalIconButton { icon: "close"; on_tap => { settings_open = false; } }
                 }
+
+                HorizontalDivider { thickness: 1; color: Theme.border; }
 
                 Slider {
                     width: 100%;
@@ -993,9 +1016,9 @@ export component AksharModalsOverlay {
                 Row {
                     width: 100%;
                     gap: 8dp;
-                    Button { text: "Export JSON"; background: Theme.primary; foreground: Theme.on_primary; on_tap => { on_export_backup(); } }
-                    Button { text: "Import Merge"; background: Theme.surface_variant; foreground: Theme.text_primary; on_tap => { on_import_backup(); } }
-                    Button { text: "Reset Layout"; background: Theme.danger; foreground: Theme.on_error; on_tap => { on_reset_layout(); } }
+                    FilledButton { text: "Export JSON"; on_tap => { on_export_backup(); } }
+                    TonalButton { text: "Import Merge"; on_tap => { on_import_backup(); } }
+                    Button { text: "Reset Layout"; background: Theme.danger; foreground: Theme.on_error; border_radius: 20dp; padding_x: 16dp; padding_y: 10dp; on_tap => { on_reset_layout(); } }
                 }
 
                 if !settings_status.is_empty() : Text {

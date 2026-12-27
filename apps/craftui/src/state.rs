@@ -1,4 +1,5 @@
-use std::rc::Rc;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 
 use aksharflow_core::corpus::ExamPassage;
 use aksharflow_core::curriculum::{
@@ -13,6 +14,8 @@ use aksharflow_core::session::{
 };
 use aksharflow_core::storage::KeyStatRecord;
 use craftui::prelude::*;
+use craftui::reactive::TaskHandle;
+use craftui::widgets::{ToastItem, ToastSeverity};
 
 pub mod aot_ui {
     include!(concat!(env!("OUT_DIR"), "/aksharflow.rs"));
@@ -99,6 +102,11 @@ pub type ThemeApplyHook = Rc<dyn Fn(bool)>;
 pub type FocusNodeHook = Rc<dyn Fn(StudioTab, PracticeMode, bool)>;
 
 pub struct AppCore {
+    pub cx: Scope,
+    pub self_weak: Option<Weak<RefCell<AppCore>>>,
+    exam_timer_handle: Option<TaskHandle>,
+    game_timer_handle: Option<TaskHandle>,
+
     pub engine: SessionEngine,
     pub ui_tab: StudioTab,
     pub zen_mode: bool,
@@ -114,6 +122,7 @@ pub struct AppCore {
     pub touch_alt_gr: bool,
 
     // Current typing snapshot
+    pub content_seq: u64,
     pub layout: LayoutKind,
     pub mode: PracticeMode,
     pub line_index: u32,
@@ -146,12 +155,18 @@ pub struct AppCore {
     pub exam_timer_running: bool,
     pub exam_summary: Option<SessionSummary>,
 
-    // Analytics & mini-game
+    // Analytics, notifications & mini-game
     pub analytics: Option<AnalyticsSnapshot>,
     pub balloon: BalloonWaveState,
+    pub next_toast_id: u64,
 
-    // Reactive signals read by CustomWidgets / root layout visibility
-    pub revision: Signal<u64>,
+    // Fine-grained CustomWidget dirty revision signals
+    pub stage_rev: Signal<u64>,
+    pub kb_rev: Signal<u64>,
+    pub game_rev: Signal<u64>,
+    pub chart_rev: Signal<u64>,
+
+    // Root layout visibility signals
     pub tab_sig: Signal<usize>,
     pub zen_sig: Signal<bool>,
     pub mode_sig: Signal<PracticeMode>,
@@ -178,8 +193,12 @@ pub struct AppCore {
 impl AppCore {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
+        cx: Scope,
         engine: SessionEngine,
-        revision: Signal<u64>,
+        stage_rev: Signal<u64>,
+        kb_rev: Signal<u64>,
+        game_rev: Signal<u64>,
+        chart_rev: Signal<u64>,
         tab_sig: Signal<usize>,
         zen_sig: Signal<bool>,
         mode_sig: Signal<PracticeMode>,
@@ -193,6 +212,10 @@ impl AppCore {
         modals: aot_ui::AksharModalsOverlay,
     ) -> Self {
         let mut core = Self {
+            cx,
+            self_weak: None,
+            exam_timer_handle: None,
+            game_timer_handle: None,
             engine,
             ui_tab: StudioTab::Adaptive,
             zen_mode: false,
@@ -204,6 +227,7 @@ impl AppCore {
             alt_gr_held: false,
             touch_shift: false,
             touch_alt_gr: false,
+            content_seq: 1,
             layout: LayoutKind::EnQwerty,
             mode: PracticeMode::Adaptive,
             line_index: 0,
@@ -233,7 +257,11 @@ impl AppCore {
             exam_summary: None,
             analytics: None,
             balloon: BalloonWaveState::default(),
-            revision,
+            next_toast_id: 1,
+            stage_rev,
+            kb_rev,
+            game_rev,
+            chart_rev,
             tab_sig,
             zen_sig,
             mode_sig,
@@ -256,8 +284,115 @@ impl AppCore {
         core
     }
 
+    pub fn bump_stage(&self) {
+        self.stage_rev.update(|n| *n = n.wrapping_add(1));
+    }
+
+    pub fn bump_kb(&self) {
+        self.kb_rev.update(|n| *n = n.wrapping_add(1));
+    }
+
+    pub fn bump_game(&self) {
+        self.game_rev.update(|n| *n = n.wrapping_add(1));
+    }
+
+    pub fn bump_chart(&self) {
+        self.chart_rev.update(|n| *n = n.wrapping_add(1));
+    }
+
+    pub fn bump_typing(&self) {
+        self.bump_stage();
+        self.bump_kb();
+    }
+
     pub fn bump(&self) {
-        self.revision.update(|n| *n = n.wrapping_add(1));
+        self.bump_stage();
+        self.bump_kb();
+        self.bump_game();
+        self.bump_chart();
+    }
+
+    pub fn sync_timers(&mut self) {
+        let need_exam = self.mode == PracticeMode::Exam && self.exam_timer_running;
+        if need_exam {
+            let active = self
+                .exam_timer_handle
+                .as_ref()
+                .is_some_and(|h| !h.is_cancelled());
+            if !active
+                && let Some(weak) = self.self_weak.as_ref().cloned()
+            {
+                let h = self.cx.interval(1000, move || {
+                    if let Some(rc) = weak.upgrade()
+                        && let Ok(mut guard) = rc.try_borrow_mut()
+                    {
+                        guard.tick_exam_1s();
+                    }
+                });
+                self.exam_timer_handle = Some(h);
+            }
+        } else if let Some(h) = self.exam_timer_handle.take() {
+            h.cancel();
+        }
+
+        let need_game = self.mode == PracticeMode::MiniGame
+            && !self.balloon.paused
+            && !self.balloon.completed
+            && self.lesson_completion.is_none();
+        if need_game {
+            let active = self
+                .game_timer_handle
+                .as_ref()
+                .is_some_and(|h| !h.is_cancelled());
+            if !active
+                && let Some(weak) = self.self_weak.as_ref().cloned()
+            {
+                let h = self.cx.interval(16, move || {
+                    if let Some(rc) = weak.upgrade()
+                        && let Ok(mut guard) = rc.try_borrow_mut()
+                    {
+                        guard.tick_game_frame(16.0);
+                    }
+                });
+                self.game_timer_handle = Some(h);
+            }
+        } else if let Some(h) = self.game_timer_handle.take() {
+            h.cancel();
+        }
+    }
+
+    pub fn push_toast(&mut self, title: impl Into<String>, message: impl Into<String>, severity: ToastSeverity) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
+        let title_s = title.into();
+        let msg_s = message.into();
+        self.modals.toasts.update(|list| {
+            list.push(ToastItem::new(id, title_s, msg_s, severity, 4500));
+            if list.len() > 3 {
+                let drop_count = list.len() - 3;
+                list.drain(0..drop_count);
+            }
+        });
+        if let Some(weak) = self.self_weak.as_ref().cloned() {
+            let _ = self.cx.timeout(4500, move || {
+                if let Some(rc) = weak.upgrade()
+                    && let Ok(mut guard) = rc.try_borrow_mut()
+                {
+                    guard.dismiss_toast(id as i32);
+                }
+            });
+        }
+    }
+
+    pub fn dismiss_toast(&mut self, id: i32) {
+        if id <= 0 {
+            self.modals.toasts.update(|list| list.clear());
+            return;
+        }
+        let target = id as u64;
+        self.modals
+            .toasts
+            .update(|list| list.retain(|t| t.id != target));
     }
 
     fn persist_snapshot(&self) {
@@ -272,70 +407,62 @@ impl AppCore {
         let hi = self.ui_lang_hi;
         self.top_bar
             .app_title
-            .set(if hi { "अक्षर-फ्लो".into() } else { "AksharFlow".into() });
-        self.top_bar.app_sub.set(if hi {
-            "700 पाठ व एडैप्टिव टाइपिंग स्टूडियो".into()
+            .set_if_changed(if hi { "अक्षर-फ्लो".into() } else { "AksharFlow".into() });
+        self.top_bar.app_sub.set_if_changed(if hi {
+            "700 पाठ व एडैप्टिव स्टूडियो".into()
         } else {
             "Offline Adaptive & 700-Lesson Studio".into()
         });
-        self.top_bar
-            .label_jungle
-            .set(if hi { "जंगल यात्रा".into() } else { "Jungle Journey".into() });
-        self.top_bar
-            .label_adaptive
-            .set(if hi { "स्मार्ट एडैप्टिव".into() } else { "Smart Adaptive".into() });
-        self.top_bar
-            .label_exam
-            .set(if hi { "परीक्षा मोड".into() } else { "Exam Mode".into() });
-        self.top_bar
-            .label_analytics
-            .set(if hi { "विश्लेषण".into() } else { "Analytics".into() });
 
-        self.top_bar.zen_mode.set(self.zen_mode);
+        let tabs = if hi {
+            vec![
+                "जंगल 700".to_string(),
+                "एडैप्टिव".to_string(),
+                "परीक्षा".to_string(),
+                "विश्लेषण".to_string(),
+            ]
+        } else {
+            vec![
+                "Jungle 700".to_string(),
+                "Adaptive".to_string(),
+                "Exam".to_string(),
+                "Analytics".to_string(),
+            ]
+        };
+        self.top_bar.mode_tabs.set_if_changed(tabs);
+        self.top_bar
+            .active_tab_idx
+            .set_if_changed(self.ui_tab as i32);
+
+        let layout_idx = match self.layout {
+            LayoutKind::EnQwerty => 0,
+            LayoutKind::HiInscript => 1,
+            LayoutKind::HiRemingtonGail => 2,
+        };
+        self.top_bar.active_layout_idx.set_if_changed(layout_idx);
+
+        self.top_bar.zen_mode.set_if_changed(self.zen_mode);
         self.top_bar
             .is_analytics
-            .set(self.ui_tab == StudioTab::Analytics);
-        self.top_bar
-            .is_tab_jungle
-            .set(self.ui_tab == StudioTab::Jungle);
-        self.top_bar
-            .is_tab_adaptive
-            .set(self.ui_tab == StudioTab::Adaptive);
-        self.top_bar
-            .is_tab_exam
-            .set(self.ui_tab == StudioTab::Exam);
-        self.top_bar
-            .is_tab_analytics
-            .set(self.ui_tab == StudioTab::Analytics);
-
-        self.top_bar
-            .is_qwerty
-            .set(self.layout == LayoutKind::EnQwerty);
-        self.top_bar
-            .is_inscript
-            .set(self.layout == LayoutKind::HiInscript);
-        self.top_bar
-            .is_remington
-            .set(self.layout == LayoutKind::HiRemingtonGail);
-
+            .set_if_changed(self.ui_tab == StudioTab::Analytics);
         self.top_bar
             .lang_label
-            .set(if hi { "हिं".into() } else { "EN".into() });
+            .set_if_changed(if hi { "हिं".into() } else { "EN".into() });
         self.top_bar
-            .theme_label
-            .set(if self.theme_dark { "Light".into() } else { "Dark".into() });
-        self.top_bar
-            .zen_label
-            .set(if hi { "फ़ोकस".into() } else { "Zen".into() });
+            .theme_icon
+            .set_if_changed(if self.theme_dark {
+                "sun".into()
+            } else {
+                "moon".into()
+            });
         self.top_bar
             .exit_zen_label
-            .set(if hi { "फ़ोकस बंद".into() } else { "Exit Zen".into() });
-        self.top_bar
-            .settings_label
-            .set(if hi { "सेटिंग्स".into() } else { "Settings".into() });
+            .set_if_changed(if hi { "फ़ोकस बंद".into() } else { "Exit Zen".into() });
 
         let snd = self.engine.settings().sound_profile.as_str();
-        self.top_bar.sound_label.set(format!("Audio: {snd}"));
+        self.top_bar
+            .sound_label
+            .set_if_changed(format!("Audio: {snd}"));
     }
 
     pub fn bootstrap(&mut self) {
@@ -345,19 +472,24 @@ impl AppCore {
             self.theme_dark = s.theme != "light";
             self.zen_mode = s.zen_mode;
             self.key_stats = boot.key_stats;
-            self.modals.target_wpm.set(s.target_wpm as f32);
-            self.modals.target_accuracy.set(s.target_accuracy as f32);
-            self.modals.unlock_threshold.set(s.unlock_threshold as f32);
+            self.modals.target_wpm.set_if_changed(s.target_wpm as f32);
+            self.modals
+                .target_accuracy
+                .set_if_changed(s.target_accuracy as f32);
+            self.modals
+                .unlock_threshold
+                .set_if_changed(s.unlock_threshold as f32);
             self.apply_session_snapshot(boot.session);
         }
         if let Ok(passages) = self.engine.list_exam_passages() {
             self.exam_passages = passages;
             self.pick_default_passage_for_layout();
         }
-        self.zen_sig.set(self.zen_mode);
+        self.zen_sig.set_if_changed(self.zen_mode);
         self.sync_chrome_labels();
         self.sync_unlock_strip();
         self.sync_metrics_bar();
+        self.sync_timers();
         if let Some(ref hook) = self.theme_hook {
             hook(self.theme_dark);
         }
@@ -369,6 +501,7 @@ impl AppCore {
         self.mode = snap.mode;
         self.line_index = snap.line_index;
         self.graphemes = snap.graphemes;
+        self.content_seq = self.content_seq.wrapping_add(1).max(1);
         self.statuses = vec![GraphemeStatus::Pending; self.graphemes.len()];
         self.grapheme_index = snap.delta.grapheme_index as usize;
         self.active_typed_preview = snap.delta.active_typed_preview;
@@ -379,8 +512,9 @@ impl AppCore {
         self.metrics = snap.delta.metrics;
         self.keycaps = snap.keycaps;
         self.active_lesson = snap.lesson_meta;
-        self.mode_sig.set(self.mode);
-        self.has_active_lesson_sig.set(self.active_lesson.is_some());
+        self.mode_sig.set_if_changed(self.mode);
+        self.has_active_lesson_sig
+            .set_if_changed(self.active_lesson.is_some());
 
         if self.mode == PracticeMode::MiniGame {
             self.balloon = BalloonWaveState {
@@ -397,6 +531,7 @@ impl AppCore {
     }
 
     fn apply_delta(&mut self, delta: KeyEventDelta) {
+        let prev_hint = self.next_key_hint.clone();
         let should_start_exam_timer = self.mode == PracticeMode::Exam
             && !self.exam_timer_running
             && self.exam_remaining_secs > 0
@@ -414,6 +549,7 @@ impl AppCore {
         {
             self.line_index = next_line.line_index;
             self.graphemes = next_line.graphemes;
+            self.content_seq = self.content_seq.wrapping_add(1).max(1);
             self.statuses = vec![GraphemeStatus::Pending; self.graphemes.len()];
         } else {
             for patch in delta.committed_updates {
@@ -432,56 +568,72 @@ impl AppCore {
         self.next_key_hint = delta.next_key_hint;
         self.metrics = delta.metrics;
 
+        let stats_updated = delta.updated_key_stats.is_some();
         if let Some(stats) = delta.updated_key_stats {
             self.key_stats = stats;
             self.sync_unlock_strip();
         }
         if let Some(unlocked) = delta.newly_unlocked_key {
             let msg = format!(
-                "New Key Unlocked: {} ({}/{})",
+                "{} ({}/{})",
                 unlocked.key_id, unlocked.unlock_order, unlocked.total_keys
             );
-            self.modals.unlock_toast_text.set(msg);
-            self.modals.show_unlock_toast.set(true);
+            self.push_toast("New Key Unlocked", msg, ToastSeverity::Success);
             self.persist_snapshot();
         } else if delta.line_completed {
             self.persist_snapshot();
         }
         if should_start_exam_timer {
             self.exam_timer_running = true;
+            self.sync_timers();
         }
 
         self.sync_metrics_bar();
+        self.bump_stage();
+        if stats_updated || self.next_key_hint != prev_hint {
+            self.bump_kb();
+        }
+        let sound_profile = self.engine.settings().sound_profile.clone();
+        crate::audio::play_sound(
+            &sound_profile,
+            if self.active_has_error {
+                crate::audio::SoundEvent::KeyError
+            } else {
+                crate::audio::SoundEvent::KeyOk
+            },
+        );
         if finished_jungle {
+            crate::audio::play_sound(&sound_profile, crate::audio::SoundEvent::Success);
             self.complete_active_jungle_lesson(None);
         }
-        self.bump();
     }
 
     fn sync_metrics_bar(&self) {
         self.metrics_bar
             .net_wpm
-            .set(format!("{}", self.metrics.net_wpm.round() as i32));
+            .set_if_changed(format!("{}", self.metrics.net_wpm.round() as i32));
         self.metrics_bar
             .gross_wpm
-            .set(format!("{}", self.metrics.gross_wpm.round() as i32));
+            .set_if_changed(format!("{}", self.metrics.gross_wpm.round() as i32));
         self.metrics_bar
             .accuracy
-            .set(format!("{:.1}%", self.metrics.accuracy));
+            .set_if_changed(format!("{:.1}%", self.metrics.accuracy));
         self.metrics_bar
             .consistency
-            .set(format!("{}%", self.metrics.consistency.round() as i32));
+            .set_if_changed(format!("{}%", self.metrics.consistency.round() as i32));
         self.metrics_bar
             .line_label
-            .set(format!("#{}", self.line_index + 1));
+            .set_if_changed(format!("#{}", self.line_index + 1));
         let secs = self.metrics.elapsed_ms / 1000;
         self.metrics_bar
             .time_label
-            .set(format!("{:02}:{:02}", secs / 60, secs % 60));
+            .set_if_changed(format!("{:02}:{:02}", secs / 60, secs % 60));
 
-        self.metrics_bar.show_caps_warning.set(self.caps_lock);
+        self.metrics_bar
+            .show_caps_warning
+            .set_if_changed(self.caps_lock);
         let is_hindi = self.layout != LayoutKind::EnQwerty;
-        self.metrics_bar.caps_text.set(if is_hindi {
+        self.metrics_bar.caps_text.set_if_changed(if is_hindi {
             "CapsLock ON (Ignored in Hindi)".into()
         } else {
             "CapsLock ON".into()
@@ -489,22 +641,24 @@ impl AppCore {
 
         self.metrics_bar
             .show_pending_ime
-            .set(self.pending_ime_preview.is_some());
+            .set_if_changed(self.pending_ime_preview.is_some());
         if let Some(ref pend) = self.pending_ime_preview {
             self.metrics_bar
                 .pending_ime_text
-                .set(format!("Pending: {pend}"));
+                .set_if_changed(format!("Pending: {pend}"));
         }
 
         let is_jungle_typing = self.mode == PracticeMode::Jungle && self.active_lesson.is_some();
-        self.metrics_bar.is_jungle_lesson.set(is_jungle_typing);
+        self.metrics_bar
+            .is_jungle_lesson
+            .set_if_changed(is_jungle_typing);
         if let Some(ref meta) = self.active_lesson {
             let title = if self.ui_lang_hi {
                 &meta.title_hi
             } else {
                 &meta.title_en
             };
-            self.metrics_bar.lesson_header.set(format!(
+            self.metrics_bar.lesson_header.set_if_changed(format!(
                 "{} | {} | Target {} WPM / {}%",
                 meta.id.to_uppercase(),
                 title,
@@ -515,8 +669,8 @@ impl AppCore {
 
         self.metrics_bar
             .show_restart
-            .set(self.mode != PracticeMode::Exam);
-        self.metrics_bar.restart_label.set(match self.mode {
+            .set_if_changed(self.mode != PracticeMode::Exam);
+        self.metrics_bar.restart_label.set_if_changed(match self.mode {
             PracticeMode::Jungle => "Restart Lesson".into(),
             PracticeMode::WeakDrill => "Exit Drill".into(),
             _ => "New Line".into(),
@@ -539,14 +693,18 @@ impl AppCore {
         });
         let top3: Vec<&str> = sorted.iter().take(3).map(|k| k.key_id.as_str()).collect();
 
-        self.unlock_strip.summary_text.set(format!(
+        let total_keys = self.key_stats.len().max(1);
+        let ratio = (unlocked_stats.len() as f32 / total_keys as f32).clamp(0.0, 1.0);
+        self.unlock_strip.unlock_progress.set_if_changed(ratio);
+
+        self.unlock_strip.summary_text.set_if_changed(format!(
             "Unlocked Keys: {}/{}",
             unlocked_stats.len(),
             self.key_stats.len()
         ));
         self.unlock_strip
             .threshold_text
-            .set(format!("Unlock goal: {}% confidence", threshold.round() as i32));
+            .set_if_changed(format!("Unlock goal: {}% confidence", threshold.round() as i32));
 
         let chips: Vec<aot_ui::KeyChipItem> = self
             .key_stats
@@ -576,9 +734,9 @@ impl AppCore {
         };
         let prev_tab = self.ui_tab;
         self.ui_tab = next_tab;
-        self.tab_sig.set(tab_idx);
-        self.modals.lesson_modal_open.set(false);
-        self.modals.exam_modal_open.set(false);
+        self.tab_sig.set_if_changed(tab_idx);
+        self.modals.lesson_modal_open.set_if_changed(false);
+        self.modals.exam_modal_open.set_if_changed(false);
         self.lesson_completion = None;
         self.exam_summary = None;
 
@@ -587,10 +745,10 @@ impl AppCore {
                 self.exam_timer_running = false;
                 if prev_tab == StudioTab::Jungle || self.active_lesson.is_none() {
                     self.active_lesson = None;
-                    self.has_active_lesson_sig.set(false);
+                    self.has_active_lesson_sig.set_if_changed(false);
                     if self.mode == PracticeMode::MiniGame || self.mode == PracticeMode::Jungle {
                         self.mode = PracticeMode::Adaptive;
-                        self.mode_sig.set(self.mode);
+                        self.mode_sig.set_if_changed(self.mode);
                     }
                     self.reload_jungle_roadmap();
                 }
@@ -598,7 +756,7 @@ impl AppCore {
             StudioTab::Adaptive => {
                 self.exam_timer_running = false;
                 self.active_lesson = None;
-                self.has_active_lesson_sig.set(false);
+                self.has_active_lesson_sig.set_if_changed(false);
                 if !matches!(self.mode, PracticeMode::Adaptive | PracticeMode::WeakDrill)
                     && let Ok(snap) = self.engine.start_session(self.layout, Some(18))
                 {
@@ -608,7 +766,7 @@ impl AppCore {
             }
             StudioTab::Exam => {
                 self.active_lesson = None;
-                self.has_active_lesson_sig.set(false);
+                self.has_active_lesson_sig.set_if_changed(false);
                 self.start_exam_with_selected();
             }
             StudioTab::Analytics => {
@@ -620,8 +778,12 @@ impl AppCore {
         self.sync_chrome_labels();
         self.sync_metrics_bar();
         self.sync_unlock_strip();
+        self.sync_timers();
         self.trigger_focus();
-        self.bump();
+        self.bump_typing();
+        if next_tab == StudioTab::Analytics {
+            self.bump_chart();
+        }
     }
 
     pub fn select_layout(&mut self, layout_idx: usize) {
@@ -630,11 +792,14 @@ impl AppCore {
             2 => LayoutKind::HiRemingtonGail,
             _ => LayoutKind::EnQwerty,
         };
+        if self.layout == next {
+            return;
+        }
         self.layout = next;
         self.touch_shift = false;
         self.touch_alt_gr = false;
         self.active_lesson = None;
-        self.has_active_lesson_sig.set(false);
+        self.has_active_lesson_sig.set_if_changed(false);
         self.lesson_completion = None;
         self.exam_timer_running = false;
         self.exam_summary = None;
@@ -664,6 +829,7 @@ impl AppCore {
         self.sync_chrome_labels();
         self.sync_metrics_bar();
         self.sync_unlock_strip();
+        self.sync_timers();
         self.persist_snapshot();
         self.trigger_focus();
         self.bump();
@@ -676,11 +842,9 @@ impl AppCore {
         let _ = self.engine.update_settings(s);
         self.sync_chrome_labels();
         self.sync_metrics_bar();
-        if self.ui_tab == StudioTab::Jungle && self.active_lesson.is_none() {
-            self.sync_jungle_panel();
-        }
+        self.sync_jungle_panel();
         self.persist_snapshot();
-        self.bump();
+        self.bump_typing();
     }
 
     pub fn toggle_theme(&mut self) {
@@ -702,14 +866,14 @@ impl AppCore {
 
     pub fn toggle_zen(&mut self) {
         self.zen_mode = !self.zen_mode;
-        self.zen_sig.set(self.zen_mode);
+        self.zen_sig.set_if_changed(self.zen_mode);
         let mut s = self.engine.settings().clone();
         s.zen_mode = self.zen_mode;
         let _ = self.engine.update_settings(s);
         self.sync_chrome_labels();
         self.persist_snapshot();
         self.trigger_focus();
-        self.bump();
+        self.bump_typing();
     }
 
     pub fn cycle_sound(&mut self) {
@@ -730,6 +894,12 @@ impl AppCore {
         }
     }
 
+    pub fn toggle_game_paused(&mut self) {
+        self.balloon.paused = !self.balloon.paused;
+        self.sync_timers();
+        self.bump_game();
+    }
+
     pub fn restart_or_exit(&mut self) {
         if let Some(ref meta) = self.active_lesson {
             let id = meta.id.clone();
@@ -739,23 +909,24 @@ impl AppCore {
             self.key_stats = self.engine.key_stats().to_vec();
             self.sync_metrics_bar();
             self.sync_unlock_strip();
+            self.sync_timers();
             self.trigger_focus();
-            self.bump();
+            self.bump_typing();
         }
     }
 
     pub fn back_to_jungle_map(&mut self) {
         self.ui_tab = StudioTab::Jungle;
-        self.tab_sig.set(StudioTab::Jungle as usize);
+        self.tab_sig.set_if_changed(StudioTab::Jungle as usize);
         self.active_lesson = None;
-        self.has_active_lesson_sig.set(false);
+        self.has_active_lesson_sig.set_if_changed(false);
         self.lesson_completion = None;
-        self.modals.lesson_modal_open.set(false);
+        self.modals.lesson_modal_open.set_if_changed(false);
         self.mode = PracticeMode::Adaptive;
-        self.mode_sig.set(self.mode);
+        self.mode_sig.set_if_changed(self.mode);
         self.reload_jungle_roadmap();
         self.sync_chrome_labels();
-        self.bump();
+        self.sync_timers();
     }
 
     pub fn reload_jungle_roadmap(&mut self) {
@@ -795,21 +966,21 @@ impl AppCore {
             return;
         };
         let hi = self.ui_lang_hi;
-        self.jungle_panel.title.set(if hi {
+        self.jungle_panel.title.set_if_changed(if hi {
             "जंगल यात्रा".into()
         } else {
             "Jungle Journey".into()
         });
-        self.jungle_panel.subtitle.set(if hi {
+        self.jungle_panel.subtitle.set_if_changed(if hi {
             "28 इकाइयों में 700 क्रमिक टाइपिंग पाठ".into()
         } else {
             "700 structured lessons across 28 progressive units".into()
         });
-        self.jungle_panel.progress_summary.set(format!(
-            "{} / {} stars  |  {} / {} lessons",
+        self.jungle_panel.progress_summary.set_if_changed(format!(
+            "{}/{} ★  |  {}/{} lessons",
             rm.total_earned_stars, rm.total_max_stars, rm.completed_lessons, rm.total_lessons
         ));
-        self.jungle_panel.continue_label.set(format!(
+        self.jungle_panel.continue_label.set_if_changed(format!(
             "{} ({})",
             if hi { "जारी रखें" } else { "Continue Next" },
             rm.next_lesson_id.to_uppercase()
@@ -853,15 +1024,14 @@ impl AppCore {
             let title = if hi { &u.title_hi } else { &u.title_en };
             self.jungle_panel
                 .active_unit_title
-                .set(format!("Unit {}: {}", u.unit_number, title));
-            self.jungle_panel.active_unit_meta.set(format!(
+                .set_if_changed(format!("Unit {}: {}", u.unit_number, title));
+            self.jungle_panel.active_unit_meta.set_if_changed(format!(
                 "Target: {} WPM / {}% | Focus: {}",
                 u.target_wpm.round() as i32,
                 u.min_accuracy.round() as i32,
                 u.focus_keys.join(" ")
             ));
 
-            // Arrange 25 lessons in alternating left-right serpentine rows of 5
             let mut ordered = Vec::with_capacity(u.lessons.len());
             for (row_idx, chunk) in u.lessons.chunks(5).enumerate() {
                 if row_idx % 2 == 1 {
@@ -930,14 +1100,16 @@ impl AppCore {
         }
         if let Ok(snap) = self.engine.start_jungle_lesson(self.layout, lesson_id) {
             self.ui_tab = StudioTab::Jungle;
-            self.tab_sig.set(StudioTab::Jungle as usize);
+            self.tab_sig.set_if_changed(StudioTab::Jungle as usize);
             self.lesson_completion = None;
-            self.modals.lesson_modal_open.set(false);
+            self.modals.lesson_modal_open.set_if_changed(false);
             self.apply_session_snapshot(snap);
             self.sync_chrome_labels();
             self.sync_metrics_bar();
+            self.sync_timers();
             self.trigger_focus();
-            self.bump();
+            self.bump_typing();
+            self.bump_game();
         }
     }
 
@@ -954,11 +1126,15 @@ impl AppCore {
         if let Ok(done) = res {
             let filled = "★".repeat(done.stars_earned as usize);
             let empty = "☆".repeat(5usize.saturating_sub(done.stars_earned as usize));
-            self.modals.lesson_stars.set(format!("{filled}{empty}"));
             self.modals
-                .lesson_wpm
-                .set(format!("{} / {}", done.net_wpm.round() as i32, done.target_wpm.round() as i32));
-            self.modals.lesson_accuracy.set(format!(
+                .lesson_stars
+                .set_if_changed(format!("{filled}{empty}"));
+            self.modals.lesson_wpm.set_if_changed(format!(
+                "{} / {}",
+                done.net_wpm.round() as i32,
+                done.target_wpm.round() as i32
+            ));
+            self.modals.lesson_accuracy.set_if_changed(format!(
                 "{:.1}% / {}%",
                 done.accuracy,
                 done.min_accuracy.round() as i32
@@ -974,20 +1150,22 @@ impl AppCore {
                     }
                 })
                 .unwrap_or_else(|| done.lesson_id.clone());
-            self.modals.lesson_title.set(title);
-            self.modals.lesson_status.set(if done.passed {
-                "Next lesson unlocked!".to_string()
+            self.modals.lesson_title.set_if_changed(title);
+            self.modals.lesson_status.set_if_changed(if done.passed {
+                "PASSED — Next lesson unlocked!".to_string()
             } else {
-                "Reach 3 stars (75%+ accuracy and steady speed) to unlock next node.".to_string()
+                "FAILED — Reach 3 stars (75%+ accuracy and steady speed) to unlock next node."
+                    .to_string()
             });
-            self.modals.can_next_lesson.set(
+            self.modals.can_next_lesson.set_if_changed(
                 done.next_lesson_id.is_some() && (done.next_lesson_unlocked || done.best_stars >= 3),
             );
-            self.modals.lesson_modal_open.set(true);
+            self.modals.lesson_modal_open.set_if_changed(true);
             self.lesson_completion = Some(done);
             self.reload_jungle_roadmap();
+            self.sync_timers();
             self.persist_snapshot();
-            self.bump();
+            self.bump_game();
         }
     }
 
@@ -1004,7 +1182,7 @@ impl AppCore {
 
     pub fn reload_analytics(&mut self) {
         if let Ok(snap) = self.engine.analytics(self.layout) {
-            self.analytics_panel.jungle_summary.set(format!(
+            self.analytics_panel.jungle_summary.set_if_changed(format!(
                 "{} / {} Stars  |  {} / {} Lessons",
                 snap.jungle_earned_stars,
                 snap.jungle_max_stars,
@@ -1013,19 +1191,19 @@ impl AppCore {
             ));
             self.analytics_panel
                 .avg_wpm
-                .set(format!("{}", snap.avg_net_wpm.round() as i32));
+                .set_if_changed(format!("{}", snap.avg_net_wpm.round() as i32));
             self.analytics_panel
                 .best_wpm
-                .set(format!("{}", snap.best_net_wpm.round() as i32));
+                .set_if_changed(format!("{}", snap.best_net_wpm.round() as i32));
             self.analytics_panel
                 .avg_acc
-                .set(format!("{:.1}%", snap.avg_accuracy));
+                .set_if_changed(format!("{:.1}%", snap.avg_accuracy));
             self.analytics_panel
                 .total_sessions
-                .set(format!("{}", snap.total_sessions));
+                .set_if_changed(format!("{}", snap.total_sessions));
             self.analytics_panel
                 .unlocked_ratio
-                .set(format!("{}/{}", snap.unlocked_count, snap.total_keys));
+                .set_if_changed(format!("{}/{}", snap.unlocked_count, snap.total_keys));
 
             let weak = top_weak_keys(&snap.key_stats, 5);
             let weak_rows: Vec<aot_ui::WeakKeyRow> = weak
@@ -1050,20 +1228,23 @@ impl AppCore {
                 .collect();
             self.analytics_panel.weak_keys.set(weak_rows);
 
-            let sess_rows: Vec<aot_ui::SessionHistoryRow> = snap
+            let table_rows: Vec<Vec<String>> = snap
                 .recent_sessions
                 .iter()
                 .take(25)
-                .map(|s| aot_ui::SessionHistoryRow {
-                    mode: s.mode.replace('_', " "),
-                    wpm: format!("{}", s.net_wpm.round() as i32),
-                    accuracy: format!("{:.1}", s.accuracy),
-                    kph: format!("{}", s.kph.round() as i32),
-                    errors: format!("{}", s.errors),
+                .map(|s| {
+                    vec![
+                        s.mode.replace('_', " "),
+                        format!("{}", s.net_wpm.round() as i32),
+                        format!("{:.1}%", s.accuracy),
+                        format!("{}", s.kph.round() as i32),
+                        format!("{}", s.errors),
+                    ]
                 })
                 .collect();
-            self.analytics_panel.recent_sessions.set(sess_rows);
+            self.analytics_panel.recent_session_rows.set(table_rows);
             self.analytics = Some(snap);
+            self.bump_chart();
         }
     }
 
@@ -1080,15 +1261,16 @@ impl AppCore {
             .start_weak_key_drill(self.layout, keys, Some(18))
         {
             self.ui_tab = StudioTab::Adaptive;
-            self.tab_sig.set(StudioTab::Adaptive as usize);
+            self.tab_sig.set_if_changed(StudioTab::Adaptive as usize);
             self.active_lesson = None;
-            self.has_active_lesson_sig.set(false);
+            self.has_active_lesson_sig.set_if_changed(false);
             self.apply_session_snapshot(boot.session);
             self.sync_chrome_labels();
             self.sync_metrics_bar();
             self.sync_unlock_strip();
+            self.sync_timers();
             self.trigger_focus();
-            self.bump();
+            self.bump_typing();
         }
     }
 
@@ -1116,12 +1298,12 @@ impl AppCore {
             .get(self.selected_passage_idx)
             .map(|p| p.title.clone())
             .unwrap_or_else(|| "No passage".to_string());
-        self.exam_bar.passage_label.set(title);
+        self.exam_bar.passage_label.set_if_changed(title);
         let mins = self.exam_remaining_secs / 60;
         let secs = self.exam_remaining_secs % 60;
         self.exam_bar
             .remaining_label
-            .set(format!("{mins:02}:{secs:02}"));
+            .set_if_changed(format!("{mins:02}:{secs:02}"));
     }
 
     pub fn set_exam_duration_idx(&mut self, idx: usize) {
@@ -1173,12 +1355,13 @@ impl AppCore {
             self.exam_remaining_secs = duration_secs as i32;
             self.exam_timer_running = false;
             self.exam_summary = None;
-            self.modals.exam_modal_open.set(false);
+            self.modals.exam_modal_open.set_if_changed(false);
             self.apply_session_snapshot(snap);
             self.sync_exam_bar_labels();
             self.sync_metrics_bar();
+            self.sync_timers();
             self.trigger_focus();
-            self.bump();
+            self.bump_typing();
         }
     }
 
@@ -1203,7 +1386,7 @@ impl AppCore {
             self.selected_passage_idx = self.exam_passages.len().saturating_sub(1);
             self.exam_bar.custom_title.set(String::new());
             self.exam_bar.custom_body.set(String::new());
-            self.exam_bar.show_custom_form.set(false);
+            self.exam_bar.show_custom_form.set_if_changed(false);
             self.start_exam_with_selected();
             self.persist_snapshot();
         }
@@ -1211,15 +1394,16 @@ impl AppCore {
 
     pub fn finish_exam(&mut self) {
         self.exam_timer_running = false;
+        self.sync_timers();
         if let Ok(summary) = self.engine.finish_session() {
             let m = &summary.metrics;
-            self.modals.exam_metrics_line1.set(format!(
+            self.modals.exam_metrics_line1.set_if_changed(format!(
                 "Net {} WPM  |  Gross {} WPM  |  KPH {}",
                 m.net_wpm.round() as i32,
                 m.gross_wpm.round() as i32,
                 m.kph.round() as i32
             ));
-            self.modals.exam_metrics_line2.set(format!(
+            self.modals.exam_metrics_line2.set_if_changed(format!(
                 "Accuracy {:.1}%  |  Consistency {}%  |  Errors {}  |  Chunks {}",
                 m.accuracy,
                 m.consistency.round() as i32,
@@ -1227,14 +1411,15 @@ impl AppCore {
                 summary.lines_completed
             ));
             self.exam_summary = Some(summary);
-            self.modals.exam_modal_open.set(true);
+            self.modals.exam_modal_open.set_if_changed(true);
             self.persist_snapshot();
-            self.bump();
+            self.bump_typing();
         }
     }
 
     pub fn tick_exam_1s(&mut self) {
         if !self.exam_timer_running || self.mode != PracticeMode::Exam {
+            self.sync_timers();
             return;
         }
         if self.exam_remaining_secs <= 1 {
@@ -1253,6 +1438,7 @@ impl AppCore {
             || self.balloon.completed
             || self.lesson_completion.is_some()
         {
+            self.sync_timers();
             return;
         }
         let dt_sec = dt_ms / 1000.0;
@@ -1312,7 +1498,7 @@ impl AppCore {
         if self.balloon.lives == 0 || exhausted {
             self.finish_balloon_wave();
         } else {
-            self.bump();
+            self.bump_game();
         }
     }
 
@@ -1339,7 +1525,7 @@ impl AppCore {
                 self.sync_unlock_strip();
             }
             self.persist_snapshot();
-            self.bump();
+            self.bump_kb();
         }
     }
 
@@ -1387,17 +1573,22 @@ impl AppCore {
                 .settings_status
                 .set("Layout progress reset to Home Row.".to_string());
             self.persist_snapshot();
-            self.bump();
+            self.bump_typing();
         }
     }
 
     pub fn handle_craft_typing_key(&mut self, ke: &KeyEvent) -> bool {
+        let mod_changed = self.caps_lock != ke.modifiers.caps_lock
+            || self.shift_held != ke.modifiers.shift
+            || self.alt_gr_held != ke.modifiers.alt_gr;
         self.caps_lock = ke.modifiers.caps_lock;
         self.shift_held = ke.modifiers.shift;
         self.alt_gr_held = ke.modifiers.alt_gr;
         if !ke.pressed {
-            self.sync_metrics_bar();
-            self.bump();
+            if mod_changed {
+                self.sync_metrics_bar();
+                self.bump_kb();
+            }
             return false;
         }
         if self.exam_summary.is_some() || self.lesson_completion.is_some() {
@@ -1427,8 +1618,10 @@ impl AppCore {
         ) || ke.modifiers.super_key
             || (ke.modifiers.ctrl && !matches!(ke.code, KeyCode::Backspace))
         {
-            self.sync_metrics_bar();
-            self.bump();
+            if mod_changed {
+                self.sync_metrics_bar();
+                self.bump_kb();
+            }
             return false;
         }
 
@@ -1445,8 +1638,12 @@ impl AppCore {
             timestamp_ms: monotonic_ms() as f64,
         };
         if let Ok(delta) = self.engine.process_key(&input) {
+            let cleared_touch = self.touch_shift || self.touch_alt_gr;
             self.touch_shift = false;
             self.touch_alt_gr = false;
+            if cleared_touch || mod_changed {
+                self.bump_kb();
+            }
             self.apply_delta(delta);
             return true;
         }
@@ -1458,7 +1655,6 @@ impl AppCore {
         self.shift_held = ke.modifiers.shift;
         self.alt_gr_held = ke.modifiers.alt_gr;
         if !ke.pressed {
-            self.bump();
             return false;
         }
         if self.balloon.paused || self.balloon.completed || self.lesson_completion.is_some() {
@@ -1533,7 +1729,7 @@ impl AppCore {
                 self.balloon.typed_preview = res.typed_preview;
             }
             self.sync_metrics_bar();
-            self.bump();
+            self.bump_game();
             return true;
         }
         false
@@ -1542,12 +1738,12 @@ impl AppCore {
     pub fn press_virtual_key(&mut self, dom_code: &str) {
         if dom_code == "ShiftLeft" || dom_code == "ShiftRight" {
             self.touch_shift = !self.touch_shift;
-            self.bump();
+            self.bump_kb();
             return;
         }
         if dom_code == "AltRight" {
             self.touch_alt_gr = !self.touch_alt_gr;
-            self.bump();
+            self.bump_kb();
             return;
         }
         let Some(kc) = KeyCode::from_dom_code(dom_code) else {

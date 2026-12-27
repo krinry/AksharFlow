@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use aksharflow_core::grapheme::GraphemeStatus;
-use aksharflow_core::keymap::{FingerId, KeycapDescriptor, LayoutKind};
+use aksharflow_core::keymap::{FingerId, LayoutKind};
 use craftui::prelude::*;
 use craftui::text::TextEngine;
 use kurbo::BezPath;
@@ -44,9 +44,131 @@ fn finger_label(f: FingerId, hi: bool) -> &'static str {
     }
 }
 
+#[derive(Clone, Debug)]
+struct GlyphBox {
+    idx: usize,
+    rel_x: f32,
+    rel_y: f32,
+    width: f32,
+}
+
+#[derive(Clone, Debug)]
+struct CachedStageLayout {
+    content_seq: u64,
+    width_px: i32,
+    is_hindi: bool,
+    line_h: f32,
+    glyphs: Vec<GlyphBox>,
+    row_of_idx: Vec<usize>,
+}
+
 /// Interactive grapheme-clustered typing stage receiving hardware & virtual keyboard input.
 pub struct TypingStageWidget {
     pub core: Rc<RefCell<AppCore>>,
+    cached_layout: Option<CachedStageLayout>,
+    /// Sticky flag: once the user has clicked the stage or pressed any key, the
+    /// "click to begin" prompt must never come back. `focus_visible` is false for
+    /// pointer-acquired focus, so it cannot be used for this on its own.
+    interacted: bool,
+}
+
+impl TypingStageWidget {
+    pub fn new(core: Rc<RefCell<AppCore>>) -> Self {
+        Self {
+            core,
+            cached_layout: None,
+            interacted: false,
+        }
+    }
+
+    fn ensure_layout(
+        &mut self,
+        c: &AppCore,
+        avail_width: f32,
+        is_hindi: bool,
+        style_base: &TextStyle,
+        text_engine: &mut TextEngine,
+    ) -> &CachedStageLayout {
+        let width_px = avail_width.round() as i32;
+        let line_h = if is_hindi { 48.0 } else { 40.0 };
+        let valid = self.cached_layout.as_ref().is_some_and(|cache| {
+            cache.content_seq == c.content_seq
+                && cache.width_px == width_px
+                && cache.is_hindi == is_hindi
+        });
+        if valid {
+            return self.cached_layout.as_ref().expect("checked valid above");
+        }
+
+        let pad_x = 24.0;
+        let pad_y = 26.0;
+        let max_rel_x = (avail_width - pad_x).max(pad_x + 40.0);
+
+        let mut x = pad_x;
+        let mut y = pad_y;
+        let mut row = 0usize;
+        let mut glyphs = Vec::with_capacity(c.graphemes.len());
+        let mut row_of_idx = vec![0usize; c.graphemes.len()];
+
+        // Partition graphemes into words in a single pass without cloning intermediate strings
+        let mut i = 0usize;
+        while i < c.graphemes.len() {
+            if c.graphemes[i] == " " {
+                let w = 11.0;
+                glyphs.push(GlyphBox {
+                    idx: i,
+                    rel_x: x,
+                    rel_y: y,
+                    width: w,
+                });
+                row_of_idx[i] = row;
+                x += w + 1.0;
+                i += 1;
+                continue;
+            }
+
+            let word_start = i;
+            let mut word_end = i;
+            while word_end < c.graphemes.len() && c.graphemes[word_end] != " " {
+                word_end += 1;
+            }
+
+            let mut word_buf = String::new();
+            for g in &c.graphemes[word_start..word_end] {
+                word_buf.push_str(g);
+            }
+            let word_w = text_engine.measure(&word_buf, style_base, None).width;
+            if x > pad_x && x + word_w > max_rel_x {
+                x = pad_x;
+                y += line_h;
+                row += 1;
+            }
+
+            for (offset, glyph) in c.graphemes[word_start..word_end].iter().enumerate() {
+                let idx = word_start + offset;
+                let gw = text_engine.measure(glyph, style_base, None).width;
+                glyphs.push(GlyphBox {
+                    idx,
+                    rel_x: x,
+                    rel_y: y,
+                    width: gw,
+                });
+                row_of_idx[idx] = row;
+                x += gw + 1.0;
+            }
+            i = word_end;
+        }
+
+        self.cached_layout = Some(CachedStageLayout {
+            content_seq: c.content_seq,
+            width_px,
+            is_hindi,
+            line_h,
+            glyphs,
+            row_of_idx,
+        });
+        self.cached_layout.as_ref().expect("just assigned")
+    }
 }
 
 impl CustomWidget for TypingStageWidget {
@@ -71,7 +193,12 @@ impl CustomWidget for TypingStageWidget {
     }
 
     fn measure(&mut self, c: Constraints, _te: &mut TextEngine, _theme: &ThemeTokens) -> Size {
-        Size::new(c.max_width.max(320.0), 196.0)
+        let w = if c.max_width.is_finite() {
+            c.max_width.max(320.0)
+        } else {
+            640.0
+        };
+        Size::new(w, 196.0)
     }
 
     fn paint(
@@ -82,50 +209,45 @@ impl CustomWidget for TypingStageWidget {
         theme: &ThemeTokens,
         focused: bool,
     ) {
-        let Ok(c) = self.core.try_borrow() else {
+        let core_rc = Rc::clone(&self.core);
+        let Ok(c) = core_rc.try_borrow() else {
             return;
         };
         let is_dark = theme.mode == ThemeMode::Dark || theme.mode == ThemeMode::Amoled;
 
+        let is_active = focused || self.interacted;
         scene.fill_rect(rect, theme.surface, CornerRadii::all(14.0));
         scene.stroke_rect(
             rect,
-            if focused { theme.primary } else { theme.border },
-            if focused { 2.0 } else { 1.0 },
+            if is_active { theme.primary } else { theme.border },
+            if is_active { 2.0 } else { 1.0 },
             CornerRadii::all(14.0),
         );
 
         let is_hindi = c.layout != LayoutKind::EnQwerty;
+        let font_family = if is_hindi {
+            "Noto Sans Devanagari"
+        } else {
+            "monospace"
+        };
         let style_base = TextStyle::default()
-            .with_family(if is_hindi {
-                "Noto Sans Devanagari"
-            } else {
-                "monospace"
-            })
+            .with_family(font_family)
             .with_size(if is_hindi { 27.0 } else { 23.0 })
             .with_weight(500.0);
 
-        let pad_x = 24.0;
-        let pad_y = 26.0;
-        let max_x = rect.max_x() - pad_x;
-        let line_h = if is_hindi { 48.0 } else { 40.0 };
-
-        // Group graphemes into non-breaking words separated by spaces.
-        let mut groups: Vec<Vec<(usize, &str)>> = Vec::new();
-        let mut cur_word = Vec::new();
-        for (i, g) in c.graphemes.iter().enumerate() {
-            if g == " " {
-                if !cur_word.is_empty() {
-                    groups.push(std::mem::take(&mut cur_word));
-                }
-                groups.push(vec![(i, " ")]);
-            } else {
-                cur_word.push((i, g.as_str()));
-            }
-        }
-        if !cur_word.is_empty() {
-            groups.push(cur_word);
-        }
+        let layout = self.ensure_layout(&c, rect.width, is_hindi, &style_base, text_engine);
+        let line_h = layout.line_h;
+        let active_row = layout
+            .row_of_idx
+            .get(c.grapheme_index)
+            .copied()
+            .unwrap_or(0);
+        // Keep active line anchored around the middle row on multi-line exam passages
+        let scroll_y = if active_row >= 2 {
+            (active_row - 1) as f32 * line_h
+        } else {
+            0.0
+        };
 
         let matched_col = if is_dark {
             Color::rgb(52, 211, 153)
@@ -144,110 +266,102 @@ impl CustomWidget for TypingStageWidget {
         };
         let pending_col = theme.text_secondary;
 
-        let mut x = rect.x + pad_x;
-        let mut y = rect.y + pad_y;
-
         scene.push_clip(rect.inset(Insets::all(4.0)), CornerRadii::all(10.0));
-        for group in groups {
-            let word_text: String = group.iter().map(|(_, s)| *s).collect();
-            let word_sz = if word_text == " " {
-                Size::new(12.0, line_h)
-            } else {
-                text_engine.measure(&word_text, &style_base, None)
-            };
+        for gbox in &layout.glyphs {
+            let gy = rect.y + gbox.rel_y - scroll_y;
+            if gy + line_h < rect.y || gy > rect.max_y() {
+                continue;
+            }
+            let gx = rect.x + gbox.rel_x;
+            let idx = gbox.idx;
+            let glyph = c.graphemes.get(idx).map(String::as_str).unwrap_or("");
+            let status = c.statuses.get(idx).copied().unwrap_or(GraphemeStatus::Pending);
+            let is_active = idx == c.grapheme_index;
 
-            if x > rect.x + pad_x && x + word_sz.width > max_x {
-                x = rect.x + pad_x;
-                y += line_h;
+            if is_active {
+                let bg = if c.active_has_error {
+                    error_col.with_alpha(0.18)
+                } else {
+                    theme.primary.with_alpha(0.16)
+                };
+                scene.fill_rect(
+                    Rect::new(gx - 1.0, gy, gbox.width + 2.0, line_h - 8.0),
+                    bg,
+                    CornerRadii::all(4.0),
+                );
+                scene.fill_rect(
+                    Rect::new(gx - 1.5, gy + 3.0, 2.5, line_h - 14.0),
+                    theme.primary,
+                    CornerRadii::all(2.0),
+                );
+
+                // Floating IME / partial typed preview chip above the active grapheme
+                let preview = match (&c.pending_ime_preview, c.active_typed_preview.is_empty()) {
+                    (Some(p), false) => Some(format!("{} + {p}", c.active_typed_preview)),
+                    (Some(p), true) => Some(p.clone()),
+                    (None, false) => Some(c.active_typed_preview.clone()),
+                    (None, true) => None,
+                };
+                if let Some(prev) = preview {
+                    let pst = TextStyle::default()
+                        .with_family(font_family)
+                        .with_size(12.0)
+                        .with_weight(700.0)
+                        .with_color(theme.primary);
+                    let psz = text_engine.measure(&prev, &pst, None);
+                    let chip_y = (gy - 22.0).max(rect.y + 4.0);
+                    let chip = Rect::new(gx, chip_y, (psz.width + 10.0).max(20.0), 19.0);
+                    scene.fill_rect(chip, theme.surface_variant, CornerRadii::all(4.0));
+                    scene.stroke_rect(chip, theme.primary, 1.0, CornerRadii::all(4.0));
+                    scene.draw_text(Point::new(chip.x + 5.0, chip.y + 2.0), &prev, pst, None);
+                }
             }
 
-            for (idx, glyph) in group {
-                let g_sz = if glyph == " " {
-                    Size::new(11.0, line_h)
-                } else {
-                    text_engine.measure(glyph, &style_base, None)
-                };
-                let status = c.statuses.get(idx).copied().unwrap_or(GraphemeStatus::Pending);
-                let is_active = idx == c.grapheme_index;
-
-                if is_active {
-                    let bg = if c.active_has_error {
-                        error_col.with_alpha(0.18)
-                    } else {
-                        theme.primary.with_alpha(0.16)
-                    };
-                    scene.fill_rect(
-                        Rect::new(x - 1.0, y, g_sz.width + 2.0, line_h - 8.0),
-                        bg,
-                        CornerRadii::all(4.0),
-                    );
-                    scene.fill_rect(
-                        Rect::new(x - 1.5, y + 3.0, 2.5, line_h - 14.0),
-                        theme.primary,
-                        CornerRadii::all(2.0),
-                    );
-
-                    // Floating IME/partial typed preview chip above the active grapheme.
-                    let preview = match (&c.pending_ime_preview, c.active_typed_preview.is_empty()) {
-                        (Some(p), false) => Some(format!("{} + {p}", c.active_typed_preview)),
-                        (Some(p), true) => Some(p.clone()),
-                        (None, false) => Some(c.active_typed_preview.clone()),
-                        (None, true) => None,
-                    };
-                    if let Some(prev) = preview {
-                        let pst = TextStyle::default()
-                            .with_family(if is_hindi {
-                                "Noto Sans Devanagari"
-                            } else {
-                                "monospace"
-                            })
-                            .with_size(12.0)
-                            .with_weight(700.0)
-                            .with_color(theme.primary);
-                        let psz = text_engine.measure(&prev, &pst, None);
-                        let chip = Rect::new(x, y - 22.0, (psz.width + 10.0).max(20.0), 19.0);
-                        scene.fill_rect(chip, theme.surface_variant, CornerRadii::all(4.0));
-                        scene.stroke_rect(chip, theme.primary, 1.0, CornerRadii::all(4.0));
-                        scene.draw_text(Point::new(chip.x + 5.0, chip.y + 2.0), &prev, pst, None);
-                    }
+            let color = if is_active && c.active_has_error {
+                error_col
+            } else if is_active && c.active_is_partial {
+                partial_col
+            } else if is_active {
+                theme.text_primary
+            } else {
+                match status {
+                    GraphemeStatus::Matched => matched_col,
+                    GraphemeStatus::Error => error_col,
+                    GraphemeStatus::Pending => pending_col,
                 }
+            };
 
-                let color = if is_active && c.active_has_error {
-                    error_col
-                } else if is_active && c.active_is_partial {
-                    partial_col
-                } else if is_active {
-                    theme.text_primary
-                } else {
-                    match status {
-                        GraphemeStatus::Matched => matched_col,
-                        GraphemeStatus::Error => error_col,
-                        GraphemeStatus::Pending => pending_col,
-                    }
-                };
+            if status == GraphemeStatus::Error || (is_active && c.active_has_error) {
+                scene.fill_rect(
+                    Rect::new(gx, gy + line_h - 11.0, gbox.width, 2.0),
+                    error_col,
+                    CornerRadii::ZERO,
+                );
+            }
 
-                if status == GraphemeStatus::Error || (is_active && c.active_has_error) {
-                    scene.fill_rect(
-                        Rect::new(x, y + line_h - 11.0, g_sz.width, 2.0),
-                        error_col,
-                        CornerRadii::ZERO,
-                    );
-                }
-
-                if glyph != " " {
-                    scene.draw_text(
-                        Point::new(x, y + 2.0),
-                        glyph,
-                        style_base.clone().with_color(color),
-                        None,
-                    );
-                }
-                x += g_sz.width + 1.0;
+            if glyph != " " && !glyph.is_empty() {
+                scene.draw_text(
+                    Point::new(gx, gy + 2.0),
+                    glyph,
+                    style_base.clone().with_color(color),
+                    None,
+                );
             }
         }
         scene.pop_clip();
 
-        if !focused {
+        // Any real session progress must hide the prompt, even when focus was acquired by
+        // pointer (`focused` stays false) or input came from the on-screen keyboard.
+        let progress = c.grapheme_index > 0
+            || !c.active_typed_preview.is_empty()
+            || c.pending_ime_preview
+                .as_deref()
+                .is_some_and(|pending| !pending.is_empty())
+            || c.metrics.keystrokes > 0
+            || c.statuses
+                .iter()
+                .any(|status| *status != GraphemeStatus::Pending);
+        if !(self.interacted || focused || progress) {
             scene.fill_rect(
                 rect,
                 theme.background.with_alpha(0.72),
@@ -276,12 +390,26 @@ impl CustomWidget for TypingStageWidget {
     }
 
     fn handle_event(&mut self, _rect: Rect, event: &UiEvent) -> bool {
-        if let UiEvent::Key(ke) = event
-            && let Ok(mut c) = self.core.try_borrow_mut()
-        {
-            return c.handle_craft_typing_key(ke);
+        match event {
+            UiEvent::Pointer(pe) => {
+                if matches!(pe.phase, PointerPhase::Down) {
+                    self.interacted = true;
+                    if let Ok(c) = self.core.try_borrow() {
+                        c.bump_stage();
+                    }
+                    return true;
+                }
+                false
+            }
+            UiEvent::Key(ke) => {
+                self.interacted = true;
+                if let Ok(mut c) = self.core.try_borrow_mut() {
+                    return c.handle_craft_typing_key(ke);
+                }
+                false
+            }
+            _ => false,
         }
-        false
     }
 
     fn a11y(&self) -> A11yMetadata {
@@ -294,10 +422,33 @@ impl CustomWidget for TypingStageWidget {
     }
 }
 
+#[derive(Clone, Debug)]
+struct CachedKeycapGeom {
+    cap_idx: usize,
+    code: String,
+    rect: Rect,
+    finger: FingerId,
+    label: String,
+    label_x: f32,
+    label_y: f32,
+    small_hindi: bool,
+}
+
+#[derive(Clone, Debug)]
+struct CachedKeyboardLayout {
+    layout: LayoutKind,
+    eff_shift: bool,
+    eff_alt_gr: bool,
+    rect_key: (i32, i32, i32),
+    keycaps_len: usize,
+    caps: Vec<CachedKeycapGeom>,
+}
+
 /// Interactive touch-capable Virtual Keyboard showing next expected key, finger color zones,
 /// and toggleable Red-to-Green adaptive confidence heatmap.
 pub struct VirtualKeyboardWidget {
     pub core: Rc<RefCell<AppCore>>,
+    cached_geom: Option<CachedKeyboardLayout>,
     key_rects: Vec<(String, Rect)>,
     heatmap_rect: Rect,
 }
@@ -306,9 +457,111 @@ impl VirtualKeyboardWidget {
     pub fn new(core: Rc<RefCell<AppCore>>) -> Self {
         Self {
             core,
+            cached_geom: None,
             key_rects: Vec::new(),
             heatmap_rect: Rect::ZERO,
         }
+    }
+
+    fn ensure_keyboard_geom(
+        &mut self,
+        c: &AppCore,
+        rect: Rect,
+        eff_shift: bool,
+        eff_alt_gr: bool,
+        text_engine: &mut TextEngine,
+    ) -> &CachedKeyboardLayout {
+        let rect_key = (
+            rect.x.round() as i32,
+            rect.y.round() as i32,
+            rect.width.round() as i32,
+        );
+        let valid = self.cached_geom.as_ref().is_some_and(|g| {
+            g.layout == c.layout
+                && g.eff_shift == eff_shift
+                && g.eff_alt_gr == eff_alt_gr
+                && g.rect_key == rect_key
+                && g.keycaps_len == c.keycaps.len()
+        });
+        if valid {
+            return self.cached_geom.as_ref().expect("checked valid above");
+        }
+
+        let mut rows: [Vec<usize>; 5] = [vec![], vec![], vec![], vec![], vec![]];
+        for (idx, cap) in c.keycaps.iter().enumerate() {
+            let r = cap.row as usize;
+            if r < 5 {
+                rows[r].push(idx);
+            }
+        }
+
+        let is_hindi = c.layout != LayoutKind::EnQwerty;
+        let avail_w = (rect.width - 24.0).max(200.0);
+        let row_h = 34.0;
+        let row_gap = 4.0;
+        let start_y = rect.y + 34.0;
+        let mut caps = Vec::with_capacity(c.keycaps.len());
+        self.key_rects.clear();
+
+        for (r_idx, row) in rows.iter().enumerate() {
+            if row.is_empty() {
+                continue;
+            }
+            let total_units: f32 = row.iter().map(|&idx| c.keycaps[idx].width_u).sum();
+            let gap = 4.0;
+            let unit_px = ((avail_w - gap * (row.len().saturating_sub(1) as f32))
+                / total_units.max(1.0))
+            .max(12.0);
+            let mut kx = rect.x + 12.0;
+            let ky = start_y + (r_idx as f32) * (row_h + row_gap);
+
+            for &cap_idx in row {
+                let cap = &c.keycaps[cap_idx];
+                let kw = cap.width_u * unit_px;
+                let krect = Rect::new(kx, ky, kw, row_h);
+                self.key_rects.push((cap.code.clone(), krect));
+
+                let label = if eff_alt_gr {
+                    cap.alt_gr_label.as_deref().unwrap_or(&cap.normal_label)
+                } else if eff_shift {
+                    &cap.shift_label
+                } else {
+                    &cap.normal_label
+                };
+                let small_hindi = is_hindi && label.chars().count() <= 2;
+                let lst = TextStyle::default()
+                    .with_family(if is_hindi {
+                        "Noto Sans Devanagari"
+                    } else {
+                        "sans-serif"
+                    })
+                    .with_size(if small_hindi { 14.0 } else { 11.5 })
+                    .with_weight(500.0);
+                let lsz = text_engine.measure(label, &lst, None);
+                caps.push(CachedKeycapGeom {
+                    cap_idx,
+                    code: cap.code.clone(),
+                    rect: krect,
+                    finger: cap.finger,
+                    label: label.to_string(),
+                    label_x: krect.center().x - lsz.width * 0.5,
+                    label_y: krect.center().y - lsz.height * 0.5 - 1.0,
+                    small_hindi,
+                });
+
+                kx += kw + gap;
+            }
+        }
+
+        self.cached_geom = Some(CachedKeyboardLayout {
+            layout: c.layout,
+            eff_shift,
+            eff_alt_gr,
+            rect_key,
+            keycaps_len: c.keycaps.len(),
+            caps,
+        });
+        self.cached_geom.as_ref().expect("just assigned")
     }
 }
 
@@ -318,7 +571,12 @@ impl CustomWidget for VirtualKeyboardWidget {
     }
 
     fn measure(&mut self, c: Constraints, _te: &mut TextEngine, _theme: &ThemeTokens) -> Size {
-        Size::new(c.max_width.max(460.0), 232.0)
+        let w = if c.max_width.is_finite() {
+            c.max_width.max(460.0)
+        } else {
+            760.0
+        };
+        Size::new(w, 232.0)
     }
 
     fn paint(
@@ -329,11 +587,15 @@ impl CustomWidget for VirtualKeyboardWidget {
         theme: &ThemeTokens,
         _focused: bool,
     ) {
-        self.key_rects.clear();
-        let Ok(c) = self.core.try_borrow() else {
+        let core_rc = Rc::clone(&self.core);
+        let Ok(c) = core_rc.try_borrow() else {
             return;
         };
         let is_dark = theme.mode == ThemeMode::Dark || theme.mode == ThemeMode::Amoled;
+        let is_hindi = c.layout != LayoutKind::EnQwerty;
+        let eff_shift = c.shift_held || c.touch_shift;
+        let eff_alt_gr = c.alt_gr_held || c.touch_alt_gr;
+
         scene.fill_rect(rect, theme.surface, CornerRadii::all(14.0));
         scene.stroke_rect(rect, theme.border, 1.0, CornerRadii::all(14.0));
 
@@ -350,7 +612,6 @@ impl CustomWidget for VirtualKeyboardWidget {
         } else {
             "Tap any keycap to type".to_string()
         };
-        let is_hindi = c.layout != LayoutKind::EnQwerty;
         let h_style = TextStyle::default()
             .with_family(if is_hindi {
                 "Noto Sans Devanagari"
@@ -388,122 +649,83 @@ impl CustomWidget for VirtualKeyboardWidget {
             None,
         );
 
-        let eff_shift = c.shift_held || c.touch_shift;
-        let eff_alt_gr = c.alt_gr_held || c.touch_alt_gr;
-
-        let mut stat_by_code: HashMap<&str, (f64, bool, bool)> = HashMap::new();
-        for st in &c.key_stats {
-            if st.requires_shift == eff_shift && st.requires_alt_gr == eff_alt_gr {
-                stat_by_code.insert(
-                    st.physical_code.as_str(),
-                    (st.confidence_score, st.hits + st.misses > 0, st.unlocked),
-                );
-            }
-        }
-
-        let mut rows: [Vec<&KeycapDescriptor>; 5] = [vec![], vec![], vec![], vec![], vec![]];
-        for cap in &c.keycaps {
-            let r = cap.row as usize;
-            if r < 5 {
-                rows[r].push(cap);
-            }
-        }
-
-        let avail_w = (rect.width - 24.0).max(200.0);
-        let row_h = 34.0;
-        let row_gap = 4.0;
-        let start_y = rect.y + 34.0;
-
-        for (r_idx, row) in rows.iter().enumerate() {
-            if row.is_empty() {
-                continue;
-            }
-            let total_units: f32 = row.iter().map(|k| k.width_u as f32).sum();
-            let gap = 4.0;
-            let unit_px = ((avail_w - gap * (row.len().saturating_sub(1) as f32)) / total_units.max(1.0)).max(12.0);
-            let mut kx = rect.x + 12.0;
-            let ky = start_y + (r_idx as f32) * (row_h + row_gap);
-
-            for cap in row {
-                let kw = cap.width_u as f32 * unit_px;
-                let krect = Rect::new(kx, ky, kw, row_h);
-                self.key_rects.push((cap.code.clone(), krect));
-
-                let is_expected = c.next_key_hint.as_ref().is_some_and(|h| {
-                    h.code == cap.code
-                        || (h.shift && (cap.code == "ShiftLeft" || cap.code == "ShiftRight"))
-                        || (h.alt_gr && cap.code == "AltRight")
-                });
-
-                let mut bg = theme.background;
-                if c.show_heatmap
-                    && let Some(&(conf, practiced, unlocked)) = stat_by_code.get(cap.code.as_str())
-                    && unlocked
-                    && practiced
-                {
-                    bg = if conf >= 85.0 {
-                        Color::rgba(16, 185, 129, if is_dark { 65 } else { 45 })
-                    } else if conf >= 55.0 {
-                        Color::rgba(245, 158, 11, if is_dark { 65 } else { 45 })
-                    } else {
-                        Color::rgba(239, 68, 68, if is_dark { 75 } else { 50 })
-                    };
+        let stat_by_code: HashMap<&str, (f64, bool, bool)> = if c.show_heatmap {
+            let mut m = HashMap::with_capacity(c.key_stats.len());
+            for st in &c.key_stats {
+                if st.requires_shift == eff_shift && st.requires_alt_gr == eff_alt_gr {
+                    m.insert(
+                        st.physical_code.as_str(),
+                        (st.confidence_score, st.hits + st.misses > 0, st.unlocked),
+                    );
                 }
-                if is_expected {
-                    bg = theme.primary.with_alpha(0.24);
-                }
+            }
+            m
+        } else {
+            HashMap::new()
+        };
 
-                scene.fill_rect(krect, bg, CornerRadii::all(6.0));
-                scene.stroke_rect(
-                    krect,
-                    if is_expected {
-                        theme.primary
-                    } else {
-                        theme.border
-                    },
-                    if is_expected { 2.0 } else { 1.0 },
-                    CornerRadii::all(6.0),
-                );
-                // Bottom finger color zone indicator
-                scene.fill_rect(
-                    Rect::new(krect.x + 3.0, krect.max_y() - 3.0, (krect.width - 6.0).max(2.0), 2.5),
-                    finger_color(cap.finger),
-                    CornerRadii::all(1.5),
-                );
+        let cached = self.ensure_keyboard_geom(&c, rect, eff_shift, eff_alt_gr, text_engine);
+        let family = if is_hindi {
+            "Noto Sans Devanagari"
+        } else {
+            "sans-serif"
+        };
 
-                let label = if eff_alt_gr {
-                    cap.alt_gr_label.as_deref().unwrap_or(&cap.normal_label)
-                } else if eff_shift {
-                    &cap.shift_label
+        for cap in &cached.caps {
+            let _ = cap.cap_idx;
+            let krect = cap.rect;
+            let is_expected = c.next_key_hint.as_ref().is_some_and(|h| {
+                h.code == cap.code
+                    || (h.shift && (cap.code == "ShiftLeft" || cap.code == "ShiftRight"))
+                    || (h.alt_gr && cap.code == "AltRight")
+            });
+
+            let mut bg = theme.background;
+            if c.show_heatmap
+                && let Some(&(conf, practiced, unlocked)) = stat_by_code.get(cap.code.as_str())
+                && unlocked
+                && practiced
+            {
+                bg = if conf >= 85.0 {
+                    Color::rgba(16, 185, 129, if is_dark { 65 } else { 45 })
+                } else if conf >= 55.0 {
+                    Color::rgba(245, 158, 11, if is_dark { 65 } else { 45 })
                 } else {
-                    &cap.normal_label
+                    Color::rgba(239, 68, 68, if is_dark { 75 } else { 50 })
                 };
-                let lst = TextStyle::default()
-                    .with_family(if is_hindi {
-                        "Noto Sans Devanagari"
-                    } else {
-                        "sans-serif"
-                    })
-                    .with_size(if is_hindi && label.chars().count() <= 2 {
-                        14.0
-                    } else {
-                        11.5
-                    })
-                    .with_weight(if is_expected { 700.0 } else { 500.0 })
-                    .with_color(theme.text_primary);
-                let lsz = text_engine.measure(label, &lst, None);
-                scene.draw_text(
-                    Point::new(
-                        krect.center().x - lsz.width * 0.5,
-                        krect.center().y - lsz.height * 0.5 - 1.0,
-                    ),
-                    label,
-                    lst,
-                    None,
-                );
-
-                kx += kw + gap;
             }
+            if is_expected {
+                bg = theme.primary.with_alpha(0.24);
+            }
+
+            scene.fill_rect(krect, bg, CornerRadii::all(6.0));
+            scene.stroke_rect(
+                krect,
+                if is_expected {
+                    theme.primary
+                } else {
+                    theme.border
+                },
+                if is_expected { 2.0 } else { 1.0 },
+                CornerRadii::all(6.0),
+            );
+            scene.fill_rect(
+                Rect::new(
+                    krect.x + 3.0,
+                    krect.max_y() - 3.0,
+                    (krect.width - 6.0).max(2.0),
+                    2.5,
+                ),
+                finger_color(cap.finger),
+                CornerRadii::all(1.5),
+            );
+
+            let lst = TextStyle::default()
+                .with_family(family)
+                .with_size(if cap.small_hindi { 14.0 } else { 11.5 })
+                .with_weight(if is_expected { 700.0 } else { 500.0 })
+                .with_color(theme.text_primary);
+            scene.draw_text(Point::new(cap.label_x, cap.label_y), &cap.label, lst, None);
         }
     }
 
@@ -515,7 +737,7 @@ impl CustomWidget for VirtualKeyboardWidget {
                 && let Ok(mut c) = self.core.try_borrow_mut()
             {
                 c.show_heatmap = !c.show_heatmap;
-                c.bump();
+                c.bump_kb();
                 return true;
             }
             for (code, r) in &self.key_rects {
@@ -564,6 +786,11 @@ impl CustomWidget for FingerGuideWidget {
             Point::new(rect.x + 12.0, rect.y + 10.0),
             title,
             TextStyle::default()
+                .with_family(if c.ui_lang_hi {
+                    "Noto Sans Devanagari"
+                } else {
+                    "sans-serif"
+                })
                 .with_size(12.0)
                 .with_weight(700.0)
                 .with_color(theme.text_primary),
@@ -668,7 +895,12 @@ impl CustomWidget for BalloonMiniGameWidget {
     }
 
     fn measure(&mut self, c: Constraints, _te: &mut TextEngine, _theme: &ThemeTokens) -> Size {
-        Size::new(c.max_width.max(400.0), 420.0)
+        let w = if c.max_width.is_finite() {
+            c.max_width.max(400.0)
+        } else {
+            760.0
+        };
+        Size::new(w, 420.0)
     }
 
     fn paint(
@@ -690,15 +922,15 @@ impl CustomWidget for BalloonMiniGameWidget {
         let is_dark = theme.mode == ThemeMode::Dark || theme.mode == ThemeMode::Amoled;
         let is_hindi = c.layout != LayoutKind::EnQwerty;
 
+        let is_active = focused;
         scene.fill_rect(rect, theme.surface, CornerRadii::all(14.0));
         scene.stroke_rect(
             rect,
-            if focused { theme.primary } else { theme.border },
-            if focused { 2.0 } else { 1.0 },
+            if is_active { theme.primary } else { theme.border },
+            if is_active { 2.0 } else { 1.0 },
             CornerRadii::all(14.0),
         );
 
-        // Top HUD controls
         let header_y = rect.y + 10.0;
         self.btn_back = Rect::new(rect.x + 12.0, header_y, 98.0, 30.0);
         self.btn_pause = Rect::new(rect.max_x() - 284.0, header_y, 82.0, 30.0);
@@ -759,13 +991,11 @@ impl CustomWidget for BalloonMiniGameWidget {
             Some((rect.width - 420.0).max(120.0)),
         );
 
-        // Arena box
         let arena = Rect::new(rect.x + 12.0, rect.y + 48.0, rect.width - 24.0, rect.height - 90.0);
         scene.fill_rect(arena, theme.background, CornerRadii::all(10.0));
         scene.stroke_rect(arena, theme.border, 1.0, CornerRadii::all(10.0));
 
         scene.push_clip(arena, CornerRadii::all(10.0));
-        // Floor line
         let floor_y = arena.max_y() - 20.0;
         let mut floor_path = BezPath::new();
         floor_path.move_to(((arena.x + 14.0) as f64, floor_y as f64));
@@ -839,7 +1069,6 @@ impl CustomWidget for BalloonMiniGameWidget {
         }
         scene.pop_clip();
 
-        // Bottom buffer & hint readout
         let locked = c.balloon.locked_word.as_deref().unwrap_or("--");
         let buf = if !c.balloon.typed_preview.is_empty() {
             c.balloon.typed_preview.as_str()
@@ -881,8 +1110,7 @@ impl CustomWidget for BalloonMiniGameWidget {
                 if self.btn_pause.contains(pe.position)
                     && let Ok(mut c) = self.core.try_borrow_mut()
                 {
-                    c.balloon.paused = !c.balloon.paused;
-                    c.bump();
+                    c.toggle_game_paused();
                     return true;
                 }
                 if self.btn_restart.contains(pe.position)
@@ -929,7 +1157,12 @@ impl CustomWidget for WpmTrendChartWidget {
     }
 
     fn measure(&mut self, c: Constraints, _te: &mut TextEngine, _theme: &ThemeTokens) -> Size {
-        Size::new(c.max_width.max(300.0), 170.0)
+        let w = if c.max_width.is_finite() {
+            c.max_width.max(300.0)
+        } else {
+            640.0
+        };
+        Size::new(w, 170.0)
     }
 
     fn paint(

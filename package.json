@@ -9,7 +9,13 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "craftui:dev": "cargo run --manifest-path apps/craftui/Cargo.toml --features desktop",
+    "craftui:test": "cargo test --manifest-path apps/craftui/Cargo.toml",
+    "core:test": "cargo test -p aksharflow-core",
+    "test:all": "cargo test --workspace && cargo test --manifest-path apps/craftui/Cargo.toml && pnpm test"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

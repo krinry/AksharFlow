@@ -5,7 +5,7 @@ members = [
   "src-tauri",
 ]
 exclude = [
-  "crates/aksharflow-craftui",
+  "apps/craftui",
 ]
 
 [workspace.package]
