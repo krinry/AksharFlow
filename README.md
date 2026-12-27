@@ -17,7 +17,8 @@ Free, open-source, offline-first typing studio for **English (QWERTY)** and **Hi
 AksharFlow uses a **Core-First Multi-Host Monorepo**: all typing, IME, curriculum, adaptive, and storage logic lives in `crates/aksharflow-core`, so each UI host only implements presentation.
 
 - `crates/aksharflow-core`: Pure UI-agnostic Rust crate (`keymap`, `grapheme`, `curriculum`, `adaptive`, `corpus`, `metrics`, `session`, `storage`).
-- `src-tauri` + `src/`: **Primary host** — Tauri v2 desktop app with typed `tauri-specta` IPC and React 19 + Vite + Tailwind CSS v4 + Zustand UI (`Noto Sans Devanagari`, `JetBrains Mono`, `Inter`).
+- `crates/aksharflow-wasm`: Thin `wasm-bindgen` bridge compiling `aksharflow-core` to WebAssembly for direct static web hosting.
+- `src-tauri` + `src/`: **Primary host** — Tauri v2 desktop app (SQLite + `tauri-specta` IPC) **and** standalone web app (WASM + `localStorage` via `src/lib/backend.ts`) sharing the exact same React 19 + Vite + Tailwind CSS v4 + Zustand UI (`Noto Sans Devanagari`, `JetBrains Mono`, `Inter`).
 - `apps/craftui`: **Alternate / experimental host** — standalone pure-Rust CraftUI desktop & WASM app over the same `aksharflow-core` engine (excluded from the root Cargo workspace so Tauri builds stay independent of the local `../Craftui` checkout).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the multi-host contract and guide for adding new UI hosts.
@@ -37,6 +38,9 @@ pnpm install
 
 # Primary: Launch Tauri desktop app (hot-reloads Vite + Rust backend)
 pnpm tauri:dev
+
+# Build standalone web app (compiles aksharflow-core to WASM + bundles React into dist/)
+pnpm build:web
 
 # Alternate: Launch CraftUI desktop app
 pnpm craftui:dev

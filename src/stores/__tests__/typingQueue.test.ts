@@ -100,6 +100,8 @@ describe("useTypingStore safeguards, adaptive state & exam timer", () => {
   });
 
   it("serializes rapid keystrokes strictly in FIFO order", async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { __TAURI_INTERNALS__: {} };
     const order: string[] = [];
     vi.spyOn(commands, "processKeyEvent").mockImplementation(async (evt) => {
       if (evt.code === "KeyA") {
@@ -109,27 +111,36 @@ describe("useTypingStore safeguards, adaptive state & exam timer", () => {
       return makeDelta(order.length, order.length - 1);
     });
 
-    const p1 = useTypingStore.getState().enqueueKeyInput({
-      code: "KeyA",
-      shift: false,
-      alt_gr: false,
-      ctrl: false,
-      caps_lock: false,
-      timestamp_ms: 100,
-    });
-    const p2 = useTypingStore.getState().enqueueKeyInput({
-      code: "KeyB",
-      shift: false,
-      alt_gr: false,
-      ctrl: false,
-      caps_lock: false,
-      timestamp_ms: 115,
-    });
+    try {
+      const p1 = useTypingStore.getState().enqueueKeyInput({
+        code: "KeyA",
+        shift: false,
+        alt_gr: false,
+        ctrl: false,
+        caps_lock: false,
+        timestamp_ms: 100,
+      });
+      const p2 = useTypingStore.getState().enqueueKeyInput({
+        code: "KeyB",
+        shift: false,
+        alt_gr: false,
+        ctrl: false,
+        caps_lock: false,
+        timestamp_ms: 115,
+      });
 
-    await Promise.all([p1, p2]);
-    expect(order).toEqual(["KeyA", "KeyB"]);
-    expect(useTypingStore.getState().statuses).toEqual(["matched", "matched", "pending"]);
-    expect(useTypingStore.getState().graphemeIndex).toBe(2);
+      await Promise.all([p1, p2]);
+      expect(order).toEqual(["KeyA", "KeyB"]);
+      expect(useTypingStore.getState().statuses).toEqual(["matched", "matched", "pending"]);
+      expect(useTypingStore.getState().graphemeIndex).toBe(2);
+    } finally {
+      vi.restoreAllMocks();
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
   });
 
   it("patches only updated indices on lightweight delta, handles unlock toast, and resets on rollover", () => {
@@ -262,6 +273,8 @@ describe("useTypingStore safeguards, adaptive state & exam timer", () => {
   });
 
   it("serializes Mini-Game keystrokes on FIFO queue via Rust IME resolver", async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { __TAURI_INTERNALS__: {} };
     vi.spyOn(commands, "resolveGameKeystroke").mockResolvedValue({
       locked_word: "किला",
       typed_preview: "कि",
@@ -299,6 +312,11 @@ describe("useTypingStore safeguards, adaptive state & exam timer", () => {
       expect(useTypingStore.getState().metrics.net_wpm).toBe(28);
     } finally {
       vi.restoreAllMocks();
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
     }
   });
 });

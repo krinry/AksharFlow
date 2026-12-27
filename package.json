@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "wasm:build": "cargo build --manifest-path crates/aksharflow-wasm/Cargo.toml --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir src/wasm-pkg --out-name aksharflow_wasm crates/aksharflow-wasm/target/wasm32-unknown-unknown/release/aksharflow_wasm.wasm",
+    "build:web": "pnpm wasm:build && pnpm build",
     "preview": "vite preview",
     "test": "vitest run",
     "tauri": "tauri",
@@ -14,6 +16,7 @@
     "tauri:build": "tauri build",
     "craftui:dev": "cargo run --manifest-path apps/craftui/Cargo.toml --features desktop",
     "craftui:test": "cargo test --manifest-path apps/craftui/Cargo.toml",
+    "craftui:web": "cargo build --manifest-path apps/craftui/Cargo.toml --target wasm32-unknown-unknown --lib --no-default-features --release && wasm-bindgen --target web --out-dir apps/craftui/dist/web --out-name craftui_app apps/craftui/target/wasm32-unknown-unknown/release/aksharflow_craftui.wasm",
     "core:test": "cargo test -p aksharflow-core",
     "test:all": "cargo test --workspace && cargo test --manifest-path apps/craftui/Cargo.toml && pnpm test"
   },

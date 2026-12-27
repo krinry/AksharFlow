@@ -12,9 +12,14 @@ export function TypingStage() {
   const stageRef = useRef<HTMLDivElement>(null);
   const tabArmedRef = useRef(false);
   const [focused, setFocused] = useState(true);
+  // Sticky flag: once the user clicks the stage, presses a key, or progresses
+  // via the on-screen keyboard, never show the "click to begin" overlay again.
+  const [interacted, setInteracted] = useState(false);
 
   const layout = useTypingStore((s) => s.layout);
   const practiceMode = useTypingStore((s) => s.practiceMode);
+  const activeLessonId = useTypingStore((s) => s.activeLessonMeta?.id ?? null);
+  const metrics = useTypingStore((s) => s.metrics);
   const uiLang = useTypingStore((s) => s.uiLang);
   const graphemes = useTypingStore((s) => s.graphemes);
   const statuses = useTypingStore((s) => s.statuses);
@@ -36,7 +41,19 @@ export function TypingStage() {
 
   useEffect(() => {
     stageRef.current?.focus();
-  }, [layout, isReady]);
+  }, [layout, isReady, practiceMode, activeLessonId]);
+
+  const hasProgress =
+    graphemeIndex > 0 ||
+    metrics.keystrokes > 0 ||
+    Boolean(activeTypedPreview) ||
+    Boolean(pendingImePreview);
+
+  useEffect(() => {
+    if (hasProgress && !interacted) {
+      setInteracted(true);
+    }
+  }, [hasProgress, interacted]);
 
   // Group graphemes by spaces so words wrap cleanly as atomic units without breaking mid-word.
   const wordGroups = useMemo<WordGroup[]>(() => {
@@ -69,6 +86,7 @@ export function TypingStage() {
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const timestampMs = performance.now();
+    setInteracted(true);
     syncModifierFlags(e);
 
     // Quick restart shortcut: Tab followed by Enter
@@ -126,7 +144,11 @@ export function TypingStage() {
       onKeyUp={handleKeyUp}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      onClick={() => stageRef.current?.focus()}
+      onPointerDown={() => setInteracted(true)}
+      onClick={() => {
+        setInteracted(true);
+        stageRef.current?.focus();
+      }}
       className={cn(
         "relative min-h-[190px] w-full rounded-2xl border bg-card px-6 py-7 shadow-sm transition-all cursor-text focus-visible:ring-2 focus-visible:ring-primary",
         focused ? "border-primary/50 ring-2 ring-primary/15" : "border-border",
@@ -216,16 +238,13 @@ export function TypingStage() {
         })}
       </div>
 
-      {!focused &&
-        graphemeIndex === 0 &&
-        !activeTypedPreview &&
-        !pendingImePreview && (
-          <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-background/75 backdrop-blur-[2px]">
-            <div className="rounded-xl border border-border bg-card px-4 py-2 text-sm font-medium text-foreground shadow-sm">
-              {t.typing.focusPrompt}
-            </div>
+      {!focused && !interacted && !hasProgress && (
+        <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-background/75 backdrop-blur-[2px]">
+          <div className="rounded-xl border border-border bg-card px-4 py-2 text-sm font-medium text-foreground shadow-sm">
+            {t.typing.focusPrompt}
           </div>
-        )}
+        </div>
+      )}
     </div>
   );
 }

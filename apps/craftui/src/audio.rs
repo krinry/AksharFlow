@@ -24,7 +24,6 @@ pub fn play_sound(profile: &str, event: SoundEvent) {
 #[cfg(target_arch = "wasm32")]
 fn play_web(profile: &str, event: SoundEvent) {
     use std::cell::RefCell;
-    use wasm_bindgen::JsCast;
 
     thread_local! {
         static CTX: RefCell<Option<web_sys::AudioContext>> = const { RefCell::new(None) };

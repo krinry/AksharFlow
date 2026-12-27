@@ -41,7 +41,25 @@ serde_json = "1"
 craftui-platform-web = { version = "0.1.0", path = "../../../Craftui/crates/craftui-platform-web", features = ["gpu-sdf", "cpu-tiny-skia"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Storage", "Document", "HtmlElement", "Blob", "Url", "HtmlAnchorElement"] }
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Storage",
+    "Document",
+    "HtmlElement",
+    "Blob",
+    "Url",
+    "HtmlAnchorElement",
+    "AudioContext",
+    "AudioContextState",
+    "BaseAudioContext",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "AudioScheduledSourceNode",
+    "GainNode",
+    "OscillatorNode",
+    "OscillatorType",
+] }
 
 [build-dependencies]
 craftui-dsl = { version = "0.1.0", path = "../../../Craftui/crates/craftui-dsl" }

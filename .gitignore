@@ -29,6 +29,9 @@ src-tauri/gen/schemas/
 # Generated analysis / knowledge graphs
 graphify-out/
 
+# Generated browser WASM package
+src/wasm-pkg/
+
 # Environment & secrets
 .env
 .env.*

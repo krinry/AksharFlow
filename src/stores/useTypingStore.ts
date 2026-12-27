@@ -1,29 +1,30 @@
 import { create } from "zustand";
-import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
-import {
-  commands,
-  type ActiveLessonMeta,
-  type AnalyticsSnapshot_Serialize,
-  type AppSettings,
-  type BootstrapSnapshot_Serialize,
-  type ExamPassage_Serialize,
-  type GameKeyResult_Serialize,
-  type GraphemeStatus,
-  type JungleRoadmapSnapshot,
-  type KeyEventDelta_Serialize,
-  type KeyInputEvent,
-  type KeyStatRecord_Serialize,
-  type KeycapDescriptor_Serialize,
-  type LayoutKind,
-  type LessonCompletionResult_Serialize,
-  type LiveMetrics,
-  type NextKeyHint,
-  type PracticeMode,
-  type SessionRecord,
-  type SessionSnapshot_Serialize,
-  type SessionSummary,
-  type UnlockedKeyEvent,
+import { backend, isTauriRuntime } from "@/lib/backend";
+import type {
+  ActiveLessonMeta,
+  AnalyticsSnapshot_Serialize,
+  AppSettings,
+  BootstrapSnapshot_Serialize,
+  ExamPassage_Serialize,
+  GameKeyResult_Serialize,
+  GraphemeStatus,
+  JungleRoadmapSnapshot,
+  KeyEventDelta_Serialize,
+  KeyInputEvent,
+  KeyStatRecord_Serialize,
+  KeycapDescriptor_Serialize,
+  LayoutKind,
+  LessonCompletionResult_Serialize,
+  LiveMetrics,
+  NextKeyHint,
+  PracticeMode,
+  SessionRecord,
+  SessionSnapshot_Serialize,
+  SessionSummary,
+  UnlockedKeyEvent,
 } from "@/lib/bindings";
+
+export { isTauriRuntime };
 import { soundEngine, type SoundProfile } from "@/audio/soundEngine";
 import type { UiLanguage } from "@/i18n/useTranslation";
 
@@ -177,13 +178,8 @@ export function resetKeyQueueForTest(): void {
   keyQueueTail = Promise.resolve();
 }
 
-export function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
-
 function persistSettingsSilently(settings: AppSettings): void {
-  if (!isTauriRuntime()) return;
-  void commands.updateSettings(settings).catch((err) => {
+  void backend.updateSettings(settings).catch((err) => {
     useTypingStore.setState({ errorMessage: String(err) });
   });
 }
@@ -253,17 +249,10 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   errorMessage: null,
 
   initApp: async () => {
-    if (!isTauriRuntime()) {
-      set({
-        isReady: false,
-        errorMessage: "Tauri IPC unavailable: launch with pnpm tauri dev.",
-      });
-      return;
-    }
     try {
       const [boot, passages] = await Promise.all([
-        commands.getBootstrapState(18),
-        commands.listExamPassages(),
+        backend.getBootstrapState(18),
+        backend.listExamPassages(),
       ]);
       get().applyBootstrap(boot);
       const preferred = defaultPassageForLayout(passages, boot.settings.active_layout);
@@ -278,15 +267,8 @@ export const useTypingStore = create<TypingState>((set, get) => ({
 
   initSession: async (overrideLayout) => {
     const targetLayout = overrideLayout ?? get().layout;
-    if (!isTauriRuntime()) {
-      set({
-        isReady: false,
-        errorMessage: "Tauri IPC unavailable: launch with pnpm tauri dev.",
-      });
-      return;
-    }
     try {
-      const boot = await commands.startSession(targetLayout, 18);
+      const boot = await backend.startSession(targetLayout, 18);
       get().applyBootstrap(boot);
       set({ examTimerRunning: false, examSummary: null, lessonCompletion: null });
     } catch (err) {
@@ -399,33 +381,16 @@ export const useTypingStore = create<TypingState>((set, get) => ({
       settings: merged,
       soundVolume: merged.sound_volume ?? get().soundVolume,
     });
-    if (!isTauriRuntime()) return;
-    const saved = await commands.updateSettings(merged);
-    const analytics = await commands.getAnalytics(get().layout);
+    const saved = await backend.updateSettings(merged);
+    const analytics = await backend.getAnalytics(get().layout);
     set({ settings: saved, keyStats: analytics.key_stats, analytics });
   },
 
-  exportProgressBackup: async () => {
-    if (!isTauriRuntime()) return null;
-    const path = await saveFileDialog({
-      title: "Export AksharFlow Progress",
-      defaultPath: `aksharflow-backup-${new Date().toISOString().slice(0, 10)}.json`,
-      filters: [{ name: "JSON Backup", extensions: ["json"] }],
-    });
-    if (!path) return null;
-    const result = await commands.exportBackupFile(path);
-    return result.path;
-  },
+  exportProgressBackup: async () => backend.exportBackup(),
 
   importProgressBackup: async (replace) => {
-    if (!isTauriRuntime()) return false;
-    const selected = await openFileDialog({
-      title: "Import AksharFlow Progress",
-      multiple: false,
-      filters: [{ name: "JSON Backup", extensions: ["json"] }],
-    });
-    if (!selected || typeof selected !== "string") return false;
-    const boot = await commands.importBackupFile(selected, replace);
+    const boot = await backend.importBackup(replace);
+    if (!boot) return false;
     get().applyBootstrap(boot);
     await get().loadExamPassages();
     if (get().activeTab === "analytics") {
@@ -435,8 +400,7 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   },
 
   resetCurrentLayout: async () => {
-    if (!isTauriRuntime()) return;
-    const boot = await commands.resetLayoutProgress(get().layout);
+    const boot = await backend.resetLayoutProgress(get().layout);
     get().applyBootstrap(boot);
     if (get().activeTab === "analytics") {
       await get().refreshAnalytics();
@@ -446,8 +410,7 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   dismissUnlockToast: () => set({ unlockedToast: null }),
 
   loadExamPassages: async () => {
-    if (!isTauriRuntime()) return;
-    const passages = await commands.listExamPassages();
+    const passages = await backend.listExamPassages();
     const currentId = get().selectedPassageId;
     const exists = passages.some((p) => p.id === currentId);
     const fallback = defaultPassageForLayout(passages, get().layout);
@@ -466,7 +429,6 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   },
 
   startExamWithSelected: async (overrideContent) => {
-    if (!isTauriRuntime()) return;
     const state = get();
     const passage =
       state.examPassages.find((p) => p.id === state.selectedPassageId) ??
@@ -475,7 +437,7 @@ export const useTypingStore = create<TypingState>((set, get) => ({
     if (!content.trim()) return;
 
     const durationSecs = state.examDurationMins * 60;
-    const snap = await commands.startExamSession(
+    const snap = await backend.startExamSession(
       state.layout,
       content,
       durationSecs,
@@ -490,8 +452,7 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   },
 
   saveCustomPassage: async (title, language, content) => {
-    if (!isTauriRuntime()) return;
-    const saved = await commands.saveCustomPassage(title, language, content);
+    const saved = await backend.saveCustomPassage(title, language, content);
     await get().loadExamPassages();
     set({ selectedPassageId: saved.id });
     if (get().activeTab === "exam") {
@@ -511,10 +472,9 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   },
 
   finishExam: async () => {
-    if (!isTauriRuntime()) return;
     set({ examTimerRunning: false });
     try {
-      const summary = await commands.finishSession();
+      const summary = await backend.finishSession();
       set({ examSummary: summary });
     } catch (err) {
       set({ errorMessage: String(err) });
@@ -524,8 +484,7 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   dismissExamSummary: () => set({ examSummary: null }),
 
   startWeakKeyDrill: async (focusKeys) => {
-    if (!isTauriRuntime()) return;
-    const boot = await commands.startWeakKeyDrill(get().layout, focusKeys, 18);
+    const boot = await backend.startWeakKeyDrill(get().layout, focusKeys, 18);
     get().applyBootstrap(boot);
     set({
       activeTab: "adaptive",
@@ -539,16 +498,9 @@ export const useTypingStore = create<TypingState>((set, get) => ({
 
   loadJungleRoadmap: async (overrideLayout) => {
     const targetLayout = overrideLayout ?? get().layout;
-    if (!isTauriRuntime()) {
-      set({
-        roadmapLoading: false,
-        roadmapError: "Tauri IPC unavailable: launch with pnpm tauri dev.",
-      });
-      return;
-    }
     set({ roadmapLoading: true, roadmapError: null });
     try {
-      const jungleRoadmap = await commands.getJungleRoadmap(targetLayout);
+      const jungleRoadmap = await backend.getJungleRoadmap(targetLayout);
       set({ jungleRoadmap, roadmapLoading: false, roadmapError: null });
     } catch (err) {
       set({ roadmapLoading: false, roadmapError: String(err) });
@@ -556,7 +508,6 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   },
 
   startJungleLesson: async (lessonId) => {
-    if (!isTauriRuntime()) return;
     set({
       examTimerRunning: false,
       examSummary: null,
@@ -564,7 +515,7 @@ export const useTypingStore = create<TypingState>((set, get) => ({
       errorMessage: null,
     });
     try {
-      const snap = await commands.startJungleLesson(get().layout, lessonId);
+      const snap = await backend.startJungleLesson(get().layout, lessonId);
       set({ activeTab: "jungle" });
       get().applySnapshot(snap);
     } catch (err) {
@@ -593,9 +544,8 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   },
 
   completeJungleLesson: async (overrideStats) => {
-    if (!isTauriRuntime()) return;
     try {
-      const result = await commands.completeJungleLesson(
+      const result = await backend.completeJungleLesson(
         overrideStats?.netWpm ?? null,
         overrideStats?.accuracy ?? null,
         overrideStats?.errors ?? null,
@@ -614,7 +564,7 @@ export const useTypingStore = create<TypingState>((set, get) => ({
     let result: GameKeyResult_Serialize | null = null;
     const run = async () => {
       try {
-        const res = await commands.resolveGameKeystroke(event, candidateWords);
+        const res = await backend.resolveGameKeystroke(event, candidateWords);
         result = res;
         const state = get();
         soundEngine.play(res.sound_kind, state.soundProfile, state.soundVolume);
@@ -633,10 +583,9 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   },
 
   refreshAnalytics: async () => {
-    if (!isTauriRuntime()) return;
     set({ analyticsLoading: true });
     try {
-      const analytics = await commands.getAnalytics(get().layout);
+      const analytics = await backend.getAnalytics(get().layout);
       set({ analytics, analyticsLoading: false });
     } catch (err) {
       set({ errorMessage: String(err), analyticsLoading: false });
@@ -755,7 +704,7 @@ export const useTypingStore = create<TypingState>((set, get) => ({
   enqueueKeyInput: (event) => {
     const run = async () => {
       try {
-        const delta = await commands.processKeyEvent(event);
+        const delta = await backend.processKeyEvent(event);
         get().applyDelta(delta);
       } catch (err) {
         set({ errorMessage: String(err) });

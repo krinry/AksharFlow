@@ -5,6 +5,7 @@ members = [
   "src-tauri",
 ]
 exclude = [
+  "crates/aksharflow-wasm",
   "apps/craftui",
 ]
 

@@ -55,17 +55,19 @@ pub fn start_web() -> Result<(), JsValue> {
                 }
                 if let Some(win) = web_sys::window()
                     && let Some(doc) = win.document()
-                    && let Ok(arr) = js_sys::Array::of1(&JsValue::from_str(json))
-                    && let Ok(blob) = web_sys::Blob::new_with_str_sequence(&arr)
-                    && let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob)
-                    && let Ok(el) = doc.create_element("a")
                 {
-                    let _ = el.set_attribute("href", &url);
-                    let _ = el.set_attribute("download", "aksharflow-backup.json");
-                    if let Ok(a) = el.dyn_into::<web_sys::HtmlElement>() {
-                        a.click();
+                    let arr = js_sys::Array::of1(&JsValue::from_str(json));
+                    if let Ok(blob) = web_sys::Blob::new_with_str_sequence(&arr)
+                        && let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob)
+                        && let Ok(el) = doc.create_element("a")
+                    {
+                        let _ = el.set_attribute("href", &url);
+                        let _ = el.set_attribute("download", "aksharflow-backup.json");
+                        if let Ok(a) = el.dyn_into::<web_sys::HtmlElement>() {
+                            a.click();
+                        }
+                        let _ = web_sys::Url::revoke_object_url(&url);
                     }
-                    let _ = web_sys::Url::revoke_object_url(&url);
                 }
                 Ok("aksharflow-backup.json".to_string())
             }));

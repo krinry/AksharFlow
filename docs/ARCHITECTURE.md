@@ -5,17 +5,19 @@ AksharFlow follows a **Core-First Multi-Host Monorepo** layout: all domain logic
 ```text
 AksharFlow/
 ├── crates/
-│   └── aksharflow-core/     # Shared pure-Rust engine (single source of truth)
-│       ├── adaptive/        # Keybr-style weakness weighting & progressive key unlocks
-│       ├── corpus/          # Embedded English/Hindi corpora & exam passages
-│       ├── curriculum/      # 28-unit / 700-lesson Jungle Journey blueprint & star grading
-│       ├── grapheme/        # Devanagari grapheme cluster splitting & matching
-│       ├── keymap/          # Zero-OS-dependency QWERTY, InScript & Remington GAIL IME
-│       ├── metrics/         # Gross/Net WPM, KPH, accuracy & consistency tracking
-│       ├── session/         # SessionEngine state machine (all modes + mini-game resolver)
-│       └── storage/         # StorageBackend trait (SqliteStorage + MemoryStorage + backup JSON)
+│   ├── aksharflow-core/     # Shared pure-Rust engine (single source of truth)
+│   │   ├── adaptive/        # Keybr-style weakness weighting & progressive key unlocks
+│   │   ├── corpus/          # Embedded English/Hindi corpora & exam passages
+│   │   ├── curriculum/      # 28-unit / 700-lesson Jungle Journey blueprint & star grading
+│   │   ├── grapheme/        # Devanagari grapheme cluster splitting & matching
+│   │   ├── keymap/          # Zero-OS-dependency QWERTY, InScript & Remington GAIL IME
+│   │   ├── metrics/         # Gross/Net WPM, KPH, accuracy & consistency tracking
+│   │   ├── session/         # SessionEngine state machine (all modes + mini-game resolver)
+│   │   └── storage/         # StorageBackend trait (SqliteStorage + MemoryStorage + backup JSON)
+│   └── aksharflow-wasm/     # Thin wasm-bindgen bridge exposing aksharflow-core to the browser
 ├── src-tauri/               # Primary Host: Tauri v2 desktop bridge (IPC via tauri-specta)
 ├── src/                     # Primary UI: React 19 + TypeScript + Tailwind v4 + Zustand
+│   └── lib/backend.ts       # Dual-runtime adapter (Tauri IPC on desktop, WASM + localStorage on web)
 ├── apps/
 │   └── craftui/             # Alternate Host: Pure-Rust CraftUI desktop & WASM UI
 │                            #   Standalone Cargo workspace; excluded from root Cargo.toml
@@ -40,6 +42,9 @@ AksharFlow/
 | :--- | :--- |
 | Run Tauri desktop app (primary) | `pnpm tauri:dev` |
 | Build Tauri desktop app | `pnpm tauri:build` |
+| Build React + WASM web app (`dist/`) | `pnpm build:web` |
+| Rebuild browser WASM package only (`src/wasm-pkg/`) | `pnpm wasm:build` |
+| Build CraftUI WASM web app (`apps/craftui/dist/web/`) | `pnpm craftui:web` |
 | Run CraftUI desktop app (requires sibling `../Craftui`) | `pnpm craftui:dev` |
 | Run core tests only | `pnpm core:test` |
 | Run root Cargo workspace tests (core + Tauri bindings) | `cargo test --workspace` |
