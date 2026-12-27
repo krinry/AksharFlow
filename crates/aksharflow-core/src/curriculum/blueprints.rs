@@ -204,7 +204,7 @@ const EN_QWERTY_UNITS: [UnitBlueprint; 32] = [
         focus_keys: &["A", "S", "D", "F", "J", "K", "L"],
         target_wpm: 39.0,
         min_accuracy: 93.0,
-        sample_phrases: &["AksharFlow runs offline on Linux and Windows.", "Practice New Delhi, Mumbai, Bhopal, and Jaipur."],
+        sample_phrases: &["AksharFlow runs offline on desktop and web.", "Practice New Delhi, Mumbai, Bhopal, and Jaipur."],
     },
     UnitBlueprint {
         unit_number: 18,

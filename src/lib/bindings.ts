@@ -85,7 +85,7 @@ export type ActiveLessonMeta_Serialize = {
 export type AdaptiveSubMode = 
 /**  High-variety real words weighted toward weak keys and weak bigrams. */
 "flow_words" | 
-/**  Keybr-style pronounceable Markov pseudo-words built from unlocked keys. */
+/**  Pronounceable Markov pseudo-words built from unlocked keys. */
 "reflex_pseudo" | 
 /**  Targeted drills focused on the learner's slowest / most error-prone 2-key transitions. */
 "bigram_sniper" | 
@@ -577,7 +577,7 @@ export type LiveMetrics_Deserialize = {
 	kph: number | null,
 	/**  Raw accuracy before backspace corrections (same as `real_accuracy`). */
 	accuracy: number | null,
-	/**  EdClub-style Real Accuracy: raw correct keystrokes / total printable keystrokes. */
+	/**  Real Accuracy: raw correct keystrokes / total printable keystrokes before corrections. */
 	real_accuracy?: number | null,
 	/**  Final Accuracy after backspace fixes: (committed slots - uncorrected errors) / committed slots. */
 	final_accuracy?: number | null,
@@ -596,7 +596,7 @@ export type LiveMetrics_Serialize = {
 	kph: number | null,
 	/**  Raw accuracy before backspace corrections (same as `real_accuracy`). */
 	accuracy: number | null,
-	/**  EdClub-style Real Accuracy: raw correct keystrokes / total printable keystrokes. */
+	/**  Real Accuracy: raw correct keystrokes / total printable keystrokes before corrections. */
 	real_accuracy: number | null,
 	/**  Final Accuracy after backspace fixes: (committed slots - uncorrected errors) / committed slots. */
 	final_accuracy: number | null,

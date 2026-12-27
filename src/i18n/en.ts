@@ -148,7 +148,7 @@ export interface Dictionary {
     blue: string;
     brown: string;
     red: string;
-    topre: string;
+    thock: string;
   };
   fingers: {
     left_pinky: string;
@@ -296,7 +296,7 @@ export const en: Dictionary = {
     },
     subModeHints: {
       flow_words: "3,800+ real words weighted toward weak keys",
-      reflex_pseudo: "Keybr-style Markov pseudo-words for pure finger reflex",
+      reflex_pseudo: "Pronounceable Markov pseudo-words for pure finger reflex",
       bigram_sniper: "Drill your slowest 2-key transitions",
       exam_rhythm: "Capitals, punctuation & numbers (15+ keys)",
     },
@@ -387,7 +387,7 @@ export const en: Dictionary = {
     blue: "Clicky Blue",
     brown: "Tactile Brown",
     red: "Linear Red",
-    topre: "Topre Thock",
+    thock: "Deep Thock",
   },
   fingers: {
     left_pinky: "Left Pinky",

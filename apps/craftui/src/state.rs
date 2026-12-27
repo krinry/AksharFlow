@@ -22,7 +22,7 @@ pub mod aot_ui {
 }
 
 const DURATIONS_MINS: [i32; 5] = [1, 2, 5, 10, 15];
-const SOUND_PROFILES: [&str; 5] = ["off", "blue", "brown", "red", "topre"];
+const SOUND_PROFILES: [&str; 5] = ["off", "blue", "brown", "red", "thock"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StudioTab {

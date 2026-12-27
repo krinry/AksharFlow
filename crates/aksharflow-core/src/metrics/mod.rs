@@ -11,7 +11,7 @@ pub struct LiveMetrics {
     pub kph: f64,
     /// Raw accuracy before backspace corrections (same as `real_accuracy`).
     pub accuracy: f64,
-    /// EdClub-style Real Accuracy: raw correct keystrokes / total printable keystrokes.
+    /// Real Accuracy: raw correct keystrokes / total printable keystrokes before corrections.
     #[serde(default)]
     pub real_accuracy: f64,
     /// Final Accuracy after backspace fixes: (committed slots - uncorrected errors) / committed slots.

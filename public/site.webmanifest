@@ -1,0 +1,22 @@
+{
+  "name": "AksharFlow — Hindi & English Adaptive Typing Studio",
+  "short_name": "AksharFlow",
+  "description": "Free, open-source, offline-first adaptive typing tutor for English QWERTY and Hindi InScript & Remington GAIL.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#d97706",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "/favicon-32x32.png",
+      "sizes": "32x32",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-128x128.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    }
+  ]
+}

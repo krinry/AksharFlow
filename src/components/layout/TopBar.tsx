@@ -21,7 +21,7 @@ import type { SoundProfile } from "@/audio/soundEngine";
 import { cn } from "@/lib/utils";
 
 const LAYOUTS: LayoutKind[] = ["en_qwerty", "hi_inscript", "hi_remington_gail"];
-const SOUND_PROFILES: SoundProfile[] = ["off", "blue", "brown", "red", "topre"];
+const SOUND_PROFILES: SoundProfile[] = ["off", "blue", "brown", "red", "thock"];
 
 export function TopBar() {
   const activeTab = useTypingStore((s) => s.activeTab);

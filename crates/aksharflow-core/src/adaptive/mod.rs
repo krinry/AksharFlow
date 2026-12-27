@@ -28,7 +28,7 @@ pub enum AdaptiveSubMode {
     /// High-variety real words weighted toward weak keys and weak bigrams.
     #[default]
     FlowWords,
-    /// Keybr-style pronounceable Markov pseudo-words built from unlocked keys.
+    /// Pronounceable Markov pseudo-words built from unlocked keys.
     ReflexPseudo,
     /// Targeted drills focused on the learner's slowest / most error-prone 2-key transitions.
     BigramSniper,
@@ -851,7 +851,7 @@ pub fn generate_adaptive_line_v2(
     }
 }
 
-/// Generates Keybr-style pronounceable Markov pseudo-words using only currently unlocked keys.
+/// Generates pronounceable Markov pseudo-words using only currently unlocked keys.
 pub fn generate_markov_pseudo_words(
     layout: LayoutKind,
     stats: &[KeyStatRecord],

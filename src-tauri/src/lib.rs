@@ -1,6 +1,7 @@
 mod commands;
 mod state;
 
+#[cfg(any(debug_assertions, test))]
 use specta_typescript::Typescript;
 use tauri::Manager;
 use tauri_specta::{Builder, collect_commands};

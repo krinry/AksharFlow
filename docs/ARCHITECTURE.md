@@ -6,9 +6,9 @@ AksharFlow follows a **Core-First Multi-Host Monorepo** layout: all domain logic
 AksharFlow/
 ├── crates/
 │   ├── aksharflow-core/     # Shared pure-Rust engine (single source of truth)
-│   │   ├── adaptive/        # Keybr-style weakness weighting & progressive key unlocks
+│   │   ├── adaptive/        # Weakness weighting, Markov pseudo-words, bigrams & progressive key unlocks
 │   │   ├── corpus/          # Embedded English/Hindi corpora & exam passages
-│   │   ├── curriculum/      # 28-unit / 700-lesson Jungle Journey blueprint & star grading
+│   │   ├── curriculum/      # 32-unit / 800-lesson Jungle Journey blueprint & strict star grading
 │   │   ├── grapheme/        # Devanagari grapheme cluster splitting & matching
 │   │   ├── keymap/          # Zero-OS-dependency QWERTY, InScript & Remington GAIL IME
 │   │   ├── metrics/         # Gross/Net WPM, KPH, accuracy & consistency tracking

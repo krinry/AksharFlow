@@ -5,7 +5,7 @@ const SHORT_I: char = '\u{093F}';
 const AA_MATRA: char = '\u{093E}';
 const RA: char = '\u{0930}';
 
-// Verified against SIL/Keyman remington_gail.kmn & Windows Hindi Indic Input 3 (CPCT).
+// Standard Hindi Remington typewriter composition rules (verified for CPCT/SSC practice).
 // Columns: (PhysicalKey, normal, shift, alt_gr)
 const REMINGTON_TABLE: &[(PhysicalKey, &str, &str, Option<&str>)] = &[
     (PhysicalKey::Backquote, "़", "द्य", Some("\u{200C}")),
@@ -63,7 +63,7 @@ struct ImeUndoSnapshot {
     emitted_text: String,
 }
 
-/// Stateful Remington GAIL IME implementing CPCT / Indic Input 3 typewriter behavior:
+/// Stateful Remington GAIL IME implementing standard Hindi typewriter behavior:
 /// - Visual-order `ि` (`KeyF`) buffered before consonant clusters (`f + d` -> `कि`, `f + D + r` -> `क्ति`).
 /// - Half-consonant completion via `k` (`ा`) stripping trailing virama (`F + k` -> `थ`).
 /// - Compound vowel & matra ligatures (`v + k` -> `आ`, `k + s` -> `ो`, `b + Z` -> `ई`).
@@ -186,7 +186,7 @@ impl RemingtonIme {
             }
         }
 
-        // Compound vowel / matra rules (verified against remington_gail.kmn)
+        // Compound vowel / matra rules
         if !alt_gr && apply_compound_rule(&mut next, key, shift) {
             return (
                 MappedKeyAction::ReplaceTail {

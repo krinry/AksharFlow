@@ -1,4 +1,4 @@
-export type SoundProfile = "off" | "blue" | "brown" | "red" | "topre";
+export type SoundProfile = "off" | "blue" | "brown" | "red" | "thock";
 export type SoundCue = "none" | "tap" | "error" | "space" | "backspace" | "line_complete";
 
 class MechanicalSoundEngine {
@@ -112,7 +112,7 @@ class MechanicalSoundEngine {
         );
         break;
       }
-      case "topre": {
+      case "thock": {
         this.playNoiseClick(
           ctx,
           now,

@@ -1613,7 +1613,7 @@ fn sanitize_settings(mut s: AppSettings) -> AppSettings {
     };
     if !matches!(
         s.sound_profile.as_str(),
-        "off" | "blue" | "brown" | "red" | "topre"
+        "off" | "blue" | "brown" | "red" | "thock"
     ) {
         s.sound_profile = "brown".to_string();
     }

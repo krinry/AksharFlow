@@ -150,7 +150,7 @@ export const hi: Dictionary = {
     blue: "क्लिकी ब्लू",
     brown: "टैक्टाइल ब्राउन",
     red: "लीनियर रेड",
-    topre: "टॉपरे थॉक",
+    thock: "डीप थॉक",
   },
   fingers: {
     left_pinky: "बायाँ कनिष्ठा",
