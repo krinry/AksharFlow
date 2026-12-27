@@ -4,7 +4,7 @@ Free, open-source, offline-first typing studio for **English (QWERTY)** and **Hi
 
 ## Key Features
 
-- **Jungle Journey (700 Structured Lessons per Layout)**: Deterministic 28-unit curriculum (`KeyIntro`, `Drill`, `Words`, `Sentences`, `ReviewChallenge`, and `MiniGame` every 10th lesson) progressing from Home Row to high-speed stories with 1-to-5 star progression (`>= 3` stars unlocks the next lesson).
+- **Jungle Journey (800 Structured Lessons per Layout)**: Deterministic 32-unit curriculum (`KeyIntro`, `Drill`, `Words`, `Sentences`, `ReviewChallenge`, and `MiniGame` every 10th lesson) — including EdClub-inspired Common Patterns, Tricky Words & Confusable Pairs, Row-Travel & Single-Hand balance, and an Advanced Speed Ladder up to 75 WPM — with 1-to-5 star progression and soft-lock free jumping (friendly warning before skipping ahead).
 - **Canvas Balloon Pop Mini-Game**: Falling-word waves routed through the exact Rust layout/IME keystroke pipeline (`resolve_game_keystroke`), so English QWERTY, Hindi InScript, and Remington GAIL `ि` composition all work natively inside the game.
 - **Zero OS Layout Dependency**: Intercepts physical `KeyboardEvent.code` events internally so Hindi InScript and CPCT/SSC Remington GAIL work regardless of your operating system's active keyboard layout, with `CapsLock` ignored on Hindi layers.
 - **Authentic Remington GAIL IME & Devanagari Graphemes**: Supports visual-order `ि` reordering across consonant clusters (`f + D + r` to `क्ति`), half-consonant virama stripping (`+ k`), Reph (`Shift+Z`), `Space` IME flush, and `unicode-segmentation` cluster highlighting.

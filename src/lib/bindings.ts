@@ -380,7 +380,7 @@ export type LessonCompletionResult_Serialize = {
 	next_lesson_unlocked: boolean,
 };
 
-/**  Pedagogical activity type assigned to each lesson node in the 700-lesson Jungle Journey. */
+/**  Pedagogical activity type assigned to each lesson node in the 800-lesson Jungle Journey. */
 export type LessonKind = "key_intro" | "drill" | "words" | "sentences" | "review_challenge" | "mini_game";
 
 /**  Compact node summary rendered inside the interactive Jungle Roadmap. */

@@ -155,6 +155,11 @@ export interface Dictionary {
     unlocked: string;
     locked: string;
     lockedHint: string;
+    jumpWarningTitle: string;
+    jumpWarningBody: string;
+    jumpWarningConfirm: string;
+    jumpWarningCancel: string;
+    anyLessonNote: string;
     continueNext: string;
     backToMap: string;
     focusKeys: string;
@@ -325,14 +330,14 @@ export const en: Dictionary = {
   },
   jungle: {
     title: "Jungle Journey",
-    subtitle: "700 structured lessons across 28 progressive units",
-    allStages: "All 28 Units",
+    subtitle: "800 structured lessons across 32 progressive units",
+    allStages: "All 32 Units",
     stages: {
       home_row: "Home Row (1-4)",
       top_row_and_matras: "Top Row & Matras (5-10)",
       bottom_row_and_conjuncts: "Bottom & Conjuncts (11-16)",
       shift_numbers_and_symbols: "Shift & Numbers (17-22)",
-      fluency_and_stories: "Fluency & Stories (23-28)",
+      fluency_and_stories: "Fluency, Patterns & Speed (23-32)",
     },
     kinds: {
       key_intro: "Key Intro",
@@ -346,14 +351,19 @@ export const en: Dictionary = {
     lessonLabel: "Lesson",
     starsLabel: "Stars",
     unlocked: "Unlocked",
-    locked: "Locked",
-    lockedHint: "Earn 3+ stars in the previous lesson to unlock this step.",
+    locked: "Recommended Later",
+    lockedHint: "Click to open now (earlier lessons recommended first).",
+    jumpWarningTitle: "Jump Ahead Warning",
+    jumpWarningBody: "We recommend completing previous lessons first for the best muscle memory and accuracy. Are you sure you want to open this lesson now?",
+    jumpWarningConfirm: "Yes, Open Lesson",
+    jumpWarningCancel: "Cancel",
+    anyLessonNote: "All 800 lessons are open — jump ahead anytime with a quick reminder.",
     continueNext: "Continue Next",
     backToMap: "Back to Map",
     focusKeys: "Focus Keys",
     targetGoal: "Target",
     attemptsLabel: "Attempts",
-    loading: "Loading 700-lesson curriculum...",
+    loading: "Loading 800-lesson curriculum...",
     loadError: "Could not load curriculum roadmap.",
     retryLoad: "Retry",
     emptyUnits: "No units match this stage filter.",

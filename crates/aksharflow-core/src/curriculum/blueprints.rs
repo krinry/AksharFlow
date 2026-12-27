@@ -35,7 +35,7 @@ pub fn blueprints_for_layout(layout: LayoutKind) -> &'static [UnitBlueprint] {
     }
 }
 
-const EN_QWERTY_UNITS: [UnitBlueprint; 28] = [
+const EN_QWERTY_UNITS: [UnitBlueprint; 32] = [
     UnitBlueprint {
         unit_number: 1,
         stage: CurriculumStage::HomeRow,
@@ -316,9 +316,61 @@ const EN_QWERTY_UNITS: [UnitBlueprint; 28] = [
         min_accuracy: 96.0,
         sample_phrases: &["Consistent accuracy across 28 units proves genuine touch-typing fluency.", "Keep practicing weak keys daily to hold speed above 55 WPM."],
     },
+    UnitBlueprint {
+        unit_number: 29,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Common Patterns: the, ing, tion, ment",
+        title_hi: "सामान्य शब्द पैटर्न: the, ing, tion, ment",
+        focus_keys: &["t", "h", "e", "i", "n", "g"],
+        target_wpm: 60.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "the typing rhythm brings lasting progress during morning training.",
+            "action, motion, attention, and preparation strengthen smooth execution.",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 30,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Tricky Words and Confusable Pairs",
+        title_hi: "कठिन और समान ध्वनि वाले शब्द",
+        focus_keys: &["r", "e", "i", "a", "o"],
+        target_wpm: 63.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "their quiet room is right there when they practice every day.",
+            "take a deep breath and breathe calmly to accept each small effect.",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 31,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Single-Hand and Row-Travel Drills",
+        title_hi: "एकल-हाथ और वर्टिकल रो-ट्रैवल अभ्यास",
+        focus_keys: &["q", "a", "z", "p", "l", "m"],
+        target_wpm: 66.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "rest after fast dread create steer badge trace craft.",
+            "jump look minimum opinion million pool loop hill noon.",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 32,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Advanced Speed Ladder: 69 to 75 WPM",
+        title_hi: "उच्च गति चुनौती: 69 से 75 WPM",
+        focus_keys: &["a", "e", "r", "t", "s", "n"],
+        target_wpm: 72.0,
+        min_accuracy: 96.0,
+        sample_phrases: &[
+            "Fluid touch typing frees your mind to focus on clarity, structure, and ideas instead of searching for keys.",
+            "Across steady bursts of practice, consistent accuracy turns fast finger motion into calm, effortless speed.",
+        ],
+    },
 ];
 
-const HI_INSCRIPT_UNITS: [UnitBlueprint; 28] = [
+const HI_INSCRIPT_UNITS: [UnitBlueprint; 32] = [
     UnitBlueprint {
         unit_number: 1,
         stage: CurriculumStage::HomeRow,
@@ -599,9 +651,61 @@ const HI_INSCRIPT_UNITS: [UnitBlueprint; 28] = [
         min_accuracy: 96.0,
         sample_phrases: &["अभ्यास, धैर्य और शुद्धता से आप किसी भी परीक्षा में सफल हो सकते हैं।", "अब आपकी उंगलियाँ हर हिंदी अक्षर पर सहजता से चलती हैं।"],
     },
+    UnitBlueprint {
+        unit_number: 29,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Common Hindi Patterns & Suffixes",
+        title_hi: "सामान्य हिंदी प्रत्यय व शब्द पैटर्न",
+        focus_keys: &["क", "र", "त", "न", "ा"],
+        target_wpm: 54.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "करना पढ़ना लिखना चलना समझना निरंतर अभ्यास का परिणाम है।",
+            "सफलता, क्षमता, एकता, और सुंदरता जैसे शब्द सहजता से टाइप करें।",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 30,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Tricky Matra & Conjunct Pairs",
+        title_hi: "कठिन मात्रा और संयुक्ताक्षर युग्म",
+        focus_keys: &["ि", "ी", "ु", "ू", "ृ", "ँ"],
+        target_wpm: 56.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "दिन और दीन, कुल और कूल, गृह और ग्रह के सही अंतर का अभ्यास करें।",
+            "प्रातः स्वतः पुनः और चाँद गाँव जैसी वर्तनी पर ध्यान दें।",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 31,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Cross-Row Travel & Hand Balance",
+        title_hi: "क्रॉस-रो ट्रैवल व दोनों हाथ संतुलन",
+        focus_keys: &["म", "व", "ब", "द", "प", "च"],
+        target_wpm: 58.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "पवन भवन मन कमर दमन चतुर बदल समय नियम चलन।",
+            "दोनों हाथों के बीच बराबर लय रखने से थकान कम होती है।",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 32,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Advanced InScript Speed Ladder",
+        title_hi: "उच्च गति इनस्क्रिप्ट चुनौती",
+        focus_keys: &["अ", "क्ष", "र", "स", "त"],
+        target_wpm: 62.0,
+        min_accuracy: 96.0,
+        sample_phrases: &[
+            "नियमित गति और शुद्धता का संतुलन ही उत्कृष्ट हिंदी टंकण की पहचान है।",
+            "हर अनुच्छेद को बिना रुके शांत मन और स्थिर लय के साथ पूरा करें।",
+        ],
+    },
 ];
 
-const HI_REMINGTON_UNITS: [UnitBlueprint; 28] = [
+const HI_REMINGTON_UNITS: [UnitBlueprint; 32] = [
     UnitBlueprint {
         unit_number: 1,
         stage: CurriculumStage::HomeRow,
@@ -881,5 +985,57 @@ const HI_REMINGTON_UNITS: [UnitBlueprint; 28] = [
         target_wpm: 52.0,
         min_accuracy: 96.0,
         sample_phrases: &["28 इकाइयों का यह अभ्यास आपको हर सरकारी टंकण परीक्षा के लिए तैयार करता है।", "शुद्धता और स्थिर लय बनाए रखते हुए अधिकतम गति प्राप्त करें।"],
+    },
+    UnitBlueprint {
+        unit_number: 29,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Common Remington Word Patterns",
+        title_hi: "सामान्य रेमिंगटन शब्द पैटर्न",
+        focus_keys: &["क", "र", "स", "न", "ा"],
+        target_wpm: 54.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "प्रशासन संचालन प्रबंधन और विकास जैसे शब्दों की लय मजबूत करें।",
+            "करना लिखना पढ़ना समझना लगातार दोहराने से उंगलियाँ तेज होती हैं।",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 30,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Tricky Visual-I, Half-Form & Reph Pairs",
+        title_hi: "कठिन इ-मात्रा, अर्ध-अक्षर व रेफ युग्म",
+        focus_keys: &["ि", "र्", "्र", "क्", "त्"],
+        target_wpm: 56.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "शक्ति भक्ति प्रगति प्रक्रिया कर्म धर्म मार्ग कार्य का सटीक अभ्यास।",
+            "प्रतिदिन निर्देश और परिश्रम जैसे जटिल शब्द बिना त्रुटि लिखें।",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 31,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Cross-Row Travel & Rhythm Balance",
+        title_hi: "क्रॉस-रो ट्रैवल व लय संतुलन",
+        focus_keys: &["ग", "ब", "द", "म", "त", "ल"],
+        target_wpm: 58.0,
+        min_accuracy: 95.0,
+        sample_phrases: &[
+            "गगन बदल दल बल मदन सदन गरम कदम कमल नयन लता।",
+            "दोनों हाथों का संतुलित प्रवाह आपकी गति को स्वाभाविक रूप से बढ़ाता है।",
+        ],
+    },
+    UnitBlueprint {
+        unit_number: 32,
+        stage: CurriculumStage::FluencyAndStories,
+        title_en: "Advanced Remington Speed Ladder",
+        title_hi: "उच्च गति रेमिंगटन गेल चुनौती",
+        focus_keys: &["क", "ि", "र", "ा", "र्"],
+        target_wpm: 62.0,
+        min_accuracy: 96.0,
+        sample_phrases: &[
+            "CPCT और SSC की वास्तविक परीक्षा में शांत मन, सटीक मात्राएं और स्थिर गति सफलता दिलाती है।",
+            "शुद्धता को प्राथमिकता दें, तेज गति निरंतर अभ्यास से अपने आप आती है।",
+        ],
     },
 ];

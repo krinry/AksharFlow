@@ -421,7 +421,7 @@ mod tests {
         ] {
             let lessons = generate_all_lessons(layout, &corpus);
             assert_eq!(lessons.len(), TOTAL_LESSONS_PER_LAYOUT as usize);
-            assert_eq!(lessons.len(), 700);
+            assert_eq!(lessons.len(), 800);
 
             let mut review_units = HashSet::new();
             let mut mini_game_count = 0u32;
@@ -437,7 +437,7 @@ mod tests {
                     review_units.insert(lesson.unit_number);
                 }
             }
-            assert_eq!(mini_game_count, 70);
+            assert_eq!(mini_game_count, 80);
             assert_eq!(review_units.len(), UNITS_PER_LAYOUT as usize);
         }
     }
@@ -453,8 +453,8 @@ mod tests {
 
         let mut engine = SessionEngine::new().unwrap();
         let map_initial = engine.get_jungle_roadmap(LayoutKind::EnQwerty).unwrap();
-        assert_eq!(map_initial.total_lessons, 700);
-        assert_eq!(map_initial.total_max_stars, 3500);
+        assert_eq!(map_initial.total_lessons, 800);
+        assert_eq!(map_initial.total_max_stars, 4000);
         assert!(map_initial.units[0].lessons[0].unlocked);
         assert!(!map_initial.units[0].lessons[1].unlocked);
 

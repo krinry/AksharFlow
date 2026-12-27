@@ -217,9 +217,9 @@ describe("useTypingStore safeguards, adaptive state & exam timer", () => {
       vi.spyOn(commands, "getJungleRoadmap").mockResolvedValue({
         layout: "en_qwerty",
         total_earned_stars: 5,
-        total_max_stars: 3500,
+        total_max_stars: 4000,
         completed_lessons: 1,
-        total_lessons: 700,
+        total_lessons: 800,
         next_lesson_id: "u1-l2",
         units: [],
       });
@@ -244,7 +244,7 @@ describe("useTypingStore safeguards, adaptive state & exam timer", () => {
 
       const store = useTypingStore.getState();
       await store.setActiveTab("jungle");
-      expect(useTypingStore.getState().jungleRoadmap?.total_lessons).toBe(700);
+      expect(useTypingStore.getState().jungleRoadmap?.total_lessons).toBe(800);
 
       await store.startJungleLesson("u1-l1");
       expect(useTypingStore.getState().practiceMode).toBe("jungle");

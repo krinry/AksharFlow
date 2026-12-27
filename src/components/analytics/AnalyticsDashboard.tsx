@@ -34,9 +34,9 @@ export function AnalyticsDashboard() {
     : "--";
 
   const earnedStars = analytics?.jungle_earned_stars ?? 0;
-  const maxStars = analytics?.jungle_max_stars ?? 3500;
+  const maxStars = analytics?.jungle_max_stars ?? 4000;
   const clearedLessons = analytics?.jungle_completed_lessons ?? 0;
-  const totalLessons = analytics?.jungle_total_lessons ?? 700;
+  const totalLessons = analytics?.jungle_total_lessons ?? 800;
   const junglePct = totalLessons > 0 ? Math.round((clearedLessons / totalLessons) * 100) : 0;
 
   if (analyticsLoading && !analytics) {

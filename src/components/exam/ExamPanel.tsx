@@ -156,7 +156,7 @@ export function ExamPanel() {
               void startExamWithSelected(found.content);
             }
           }}
-          className="min-w-[260px] flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground focus:outline-none cursor-pointer"
+          className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer"
         >
           {sortedPassages.map((p) => (
             <option key={p.id} value={p.id}>

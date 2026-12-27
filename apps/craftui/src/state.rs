@@ -409,21 +409,21 @@ impl AppCore {
             .app_title
             .set_if_changed(if hi { "अक्षर-फ्लो".into() } else { "AksharFlow".into() });
         self.top_bar.app_sub.set_if_changed(if hi {
-            "700 पाठ व एडैप्टिव स्टूडियो".into()
+            "800 पाठ व एडैप्टिव स्टूडियो".into()
         } else {
-            "Offline Adaptive & 700-Lesson Studio".into()
+            "Offline Adaptive & 800-Lesson Studio".into()
         });
 
         let tabs = if hi {
             vec![
-                "जंगल 700".to_string(),
+                "जंगल 800".to_string(),
                 "एडैप्टिव".to_string(),
                 "परीक्षा".to_string(),
                 "विश्लेषण".to_string(),
             ]
         } else {
             vec![
-                "Jungle 700".to_string(),
+                "Jungle 800".to_string(),
                 "Adaptive".to_string(),
                 "Exam".to_string(),
                 "Analytics".to_string(),
@@ -972,9 +972,9 @@ impl AppCore {
             "Jungle Journey".into()
         });
         self.jungle_panel.subtitle.set_if_changed(if hi {
-            "28 इकाइयों में 700 क्रमिक टाइपिंग पाठ".into()
+            "32 इकाइयों में 800 क्रमिक टाइपिंग पाठ".into()
         } else {
-            "700 structured lessons across 28 progressive units".into()
+            "800 structured lessons across 32 progressive units".into()
         });
         self.jungle_panel.progress_summary.set_if_changed(format!(
             "{}/{} ★  |  {}/{} lessons",
@@ -1088,14 +1088,18 @@ impl AppCore {
 
     pub fn start_jungle_lesson(&mut self, lesson_id: &str) {
         if let Some(ref rm) = self.roadmap {
-            let is_unlocked = rm
+            let is_recommended_locked = rm
                 .units
                 .iter()
                 .flat_map(|u| u.lessons.iter())
                 .find(|l| l.id == lesson_id)
-                .is_none_or(|l| l.unlocked);
-            if !is_unlocked {
-                return;
+                .is_some_and(|l| !l.unlocked);
+            if is_recommended_locked {
+                self.push_toast(
+                    "Jumping Ahead",
+                    "Recommended: complete earlier lessons first for best muscle memory.",
+                    ToastSeverity::Warning,
+                );
             }
         }
         if let Ok(snap) = self.engine.start_jungle_lesson(self.layout, lesson_id) {

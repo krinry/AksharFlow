@@ -12,11 +12,11 @@ pub use crate::curriculum::blueprints::CurriculumStage;
 use crate::curriculum::blueprints::{UnitBlueprint, blueprints_for_layout};
 use crate::keymap::LayoutKind;
 
-pub const UNITS_PER_LAYOUT: u32 = 28;
+pub const UNITS_PER_LAYOUT: u32 = 32;
 pub const LESSONS_PER_UNIT: u32 = 25;
 pub const TOTAL_LESSONS_PER_LAYOUT: u32 = UNITS_PER_LAYOUT * LESSONS_PER_UNIT;
 
-/// Pedagogical activity type assigned to each lesson node in the 700-lesson Jungle Journey.
+/// Pedagogical activity type assigned to each lesson node in the 800-lesson Jungle Journey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta-types", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
@@ -187,7 +187,7 @@ pub fn lesson_kind_for(unit_number: u32, lesson_in_unit: u32) -> LessonKind {
     }
 }
 
-/// Generates all 700 lessons (28 units x 25 lessons) deterministically for `layout`.
+/// Generates all 800 lessons (32 units x 25 lessons) deterministically for `layout`.
 pub fn generate_all_lessons(layout: LayoutKind, corpus: &Corpus) -> Vec<LessonDefinition> {
     let units = blueprints_for_layout(layout);
     let mut cumulative_keys: Vec<String> = Vec::new();
@@ -238,7 +238,7 @@ pub fn generate_lesson_by_id(
     ))
 }
 
-/// Assembles the full 28-unit Jungle Roadmap merged with persisted `LessonProgressRecord`s.
+/// Assembles the full 32-unit Jungle Roadmap merged with persisted `LessonProgressRecord`s.
 pub fn build_roadmap_snapshot(
     layout: LayoutKind,
     progress_rows: &[LessonProgressRecord],

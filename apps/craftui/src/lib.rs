@@ -168,7 +168,7 @@ mod tests {
         // Switch to Jungle Journey, start Unit 1 Lesson 10 (Balloon Pop Mini-Game), tick frames
         core.borrow_mut().select_tab(StudioTab::Jungle as usize);
         tree.layout(metrics);
-        assert_eq!(core.borrow().roadmap.as_ref().unwrap().total_lessons, 700);
+        assert_eq!(core.borrow().roadmap.as_ref().unwrap().total_lessons, 800);
         let mut jungle_scene = PaintScene::new();
         tree.paint(&mut jungle_scene);
         let jungle_rgba = render_scene_to_rgba(

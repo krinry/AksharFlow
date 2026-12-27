@@ -55,6 +55,7 @@ export function JungleMap() {
 
   const [selectedStage, setSelectedStage] = useState<"all" | CurriculumStage>("all");
   const [selectedUnitNum, setSelectedUnitNum] = useState<number>(1);
+  const [pendingJumpLesson, setPendingJumpLesson] = useState<LessonNodeSummary | null>(null);
 
   const t = getDictionary(uiLang);
   const isHindi = layout !== "en_qwerty";
@@ -82,6 +83,26 @@ export function JungleMap() {
       filteredUnits.find((u) => u.unit_number === selectedUnitNum) ?? filteredUnits[0]
     );
   }, [filteredUnits, selectedUnitNum]);
+
+  useEffect(() => {
+    if (!pendingJumpLesson) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPendingJumpLesson(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pendingJumpLesson]);
+
+  const handleOpenLesson = (lesson: LessonNodeSummary) => {
+    if (lesson.unlocked) {
+      void startJungleLesson(lesson.id);
+    } else {
+      setPendingJumpLesson(lesson);
+    }
+  };
 
   if (roadmapLoading && !roadmap) {
     return (
@@ -293,10 +314,58 @@ export function JungleMap() {
                 lessons={activeUnit.lessons}
                 nextLessonId={roadmap.next_lesson_id}
                 uiLang={uiLang}
-                onSelectLesson={(lessonId) => void startJungleLesson(lessonId)}
+                onSelectLesson={handleOpenLesson}
               />
+              <p className="text-[11px] text-muted-foreground">{t.jungle.anyLessonNote}</p>
             </section>
           )}
+        </div>
+      )}
+
+      {pendingJumpLesson && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="jump-warning-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={() => setPendingJumpLesson(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-card p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="jump-warning-title" className="text-base font-bold text-foreground">
+              {t.jungle.jumpWarningTitle}
+            </h3>
+            <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+              #{pendingJumpLesson.global_number} ·{" "}
+              {uiLang === "hi" ? pendingJumpLesson.title_hi : pendingJumpLesson.title_en}
+            </p>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              {t.jungle.jumpWarningBody}
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPendingJumpLesson(null)}
+              >
+                {t.jungle.jumpWarningCancel}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  const id = pendingJumpLesson.id;
+                  setPendingJumpLesson(null);
+                  void startJungleLesson(id);
+                }}
+              >
+                {t.jungle.jumpWarningConfirm}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -312,7 +381,7 @@ function SerpentineLessonGrid({
   lessons: LessonNodeSummary[];
   nextLessonId: string;
   uiLang: "en" | "hi";
-  onSelectLesson: (lessonId: string) => void;
+  onSelectLesson: (lesson: LessonNodeSummary) => void;
 }) {
   const t = getDictionary(uiLang);
 
@@ -348,14 +417,17 @@ function SerpentineLessonGrid({
                 key={lesson.id}
                 type="button"
                 role="listitem"
-                disabled={!lesson.unlocked}
-                title={lesson.unlocked ? `${kindLabel} · #${lesson.global_number}` : t.jungle.lockedHint}
+                title={
+                  lesson.unlocked
+                    ? `${kindLabel} · #${lesson.global_number}`
+                    : `${kindLabel} · #${lesson.global_number} — ${t.jungle.lockedHint}`
+                }
                 aria-label={`${t.jungle.lessonLabel} ${lesson.global_number}: ${kindLabel}, ${lesson.stars} of 5 ${t.jungle.starsLabel}, ${statusText}`}
-                onClick={() => onSelectLesson(lesson.id)}
+                onClick={() => onSelectLesson(lesson)}
                 className={cn(
-                  "group relative flex min-h-[78px] flex-col justify-between rounded-xl border p-2.5 text-left transition-all",
+                  "group relative flex min-h-[78px] cursor-pointer flex-col justify-between rounded-xl border p-2.5 text-left transition-all",
                   !lesson.unlocked &&
-                    "border-border/50 bg-muted/35 text-muted-foreground opacity-70",
+                    "border-dashed border-border/70 bg-muted/35 text-muted-foreground hover:border-amber-500/60 hover:bg-amber-500/5",
                   lesson.unlocked &&
                     !isNext &&
                     lesson.stars >= 3 &&
