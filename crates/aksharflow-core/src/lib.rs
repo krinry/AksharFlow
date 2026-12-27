@@ -445,11 +445,13 @@ mod tests {
     #[test]
     fn lesson_5_star_scoring_and_roadmap_unlock() {
         assert_eq!(calculate_lesson_stars(50.0, 99.0, 25.0, 90.0), 5);
-        assert_eq!(calculate_lesson_stars(32.0, 93.0, 25.0, 90.0), 4);
-        assert_eq!(calculate_lesson_stars(25.0, 90.0, 25.0, 90.0), 3);
+        assert_eq!(calculate_lesson_stars(32.0, 95.0, 25.0, 90.0), 4);
+        assert_eq!(calculate_lesson_stars(25.0, 92.0, 25.0, 90.0), 3);
         assert_eq!(calculate_lesson_stars(18.0, 90.0, 25.0, 90.0), 2);
-        assert_eq!(calculate_lesson_stars(10.0, 86.0, 25.0, 90.0), 1);
+        assert_eq!(calculate_lesson_stars(10.0, 84.0, 25.0, 90.0), 1);
         assert_eq!(calculate_lesson_stars(30.0, 70.0, 25.0, 90.0), 0);
+        // Very slow typing (2 WPM) must NOT earn a free 1-star pass anymore
+        assert_eq!(calculate_lesson_stars(2.0, 95.0, 25.0, 90.0), 0);
 
         let mut engine = SessionEngine::new().unwrap();
         let map_initial = engine.get_jungle_roadmap(LayoutKind::EnQwerty).unwrap();
@@ -473,6 +475,202 @@ mod tests {
         assert!(map_after.units[0].lessons[1].unlocked);
         assert_eq!(map_after.total_earned_stars, 5);
         assert_eq!(engine.key_stats().iter().map(|k| k.hits + k.misses).sum::<u32>(), 0);
+    }
+
+    #[test]
+    fn adaptive_v2_markov_bigram_exam_rhythm_and_decay() {
+        use crate::adaptive::{
+            AdaptiveSubMode, StartingLevel, apply_starting_level, generate_adaptive_line_v2,
+            record_bigram_telemetry, record_key_telemetry_only,
+        };
+        use crate::grapheme::normalize_nfc;
+
+        let corpus = Corpus::load_embedded().unwrap();
+        let mut r = StdRng::seed_from_u64(123);
+        let settings = AppSettings::default();
+
+        // 1. Markov pseudo-words obey unlocked keys & valid Devanagari clusters
+        for layout in [
+            LayoutKind::EnQwerty,
+            LayoutKind::HiInscript,
+            LayoutKind::HiRemingtonGail,
+        ] {
+            let stats = default_key_stats(layout);
+            let pseudo = generate_adaptive_line_v2(
+                layout,
+                &stats,
+                &[],
+                &corpus,
+                AdaptiveSubMode::ReflexPseudo,
+                20,
+                &mut r,
+            )
+            .unwrap();
+            assert_eq!(pseudo.len(), 20);
+            for w in &pseudo {
+                assert!(!w.is_empty());
+                assert_eq!(w, &normalize_nfc(w));
+                if layout != LayoutKind::EnQwerty {
+                    let first = w.chars().next().unwrap();
+                    assert!(
+                        !matches!(first, 'ा' | 'ि' | 'ी' | 'ु' | 'ू' | 'े' | 'ै' | 'ो' | 'ौ' | '्' | 'ं'),
+                        "invalid leading matra in pseudo-word '{w}'"
+                    );
+                }
+            }
+        }
+
+        // 2. Bigram telemetry & BigramSniper targeting
+        let mut stats = default_key_stats(LayoutKind::EnQwerty);
+        apply_starting_level(&mut stats, StartingLevel::ExamSpeed);
+        assert!(stats.iter().all(|s| s.unlocked));
+
+        let mut bigrams = Vec::new();
+        for _ in 0..8 {
+            record_bigram_telemetry(&mut bigrams, LayoutKind::EnQwerty, "t", "h", Some(900.0), false, &settings);
+        }
+        let sniper = generate_adaptive_line_v2(
+            LayoutKind::EnQwerty,
+            &stats,
+            &bigrams,
+            &corpus,
+            AdaptiveSubMode::BigramSniper,
+            20,
+            &mut r,
+        )
+        .unwrap();
+        let th_hits = sniper.iter().filter(|w| w.contains("th")).count();
+        assert!(th_hits >= 10, "expected >= 10 'th' words in BigramSniper, got {th_hits}");
+
+        // 3. ExamRhythm introduces capitalization / punctuation / numbers when 15+ keys unlocked
+        let rhythm = generate_adaptive_line_v2(
+            LayoutKind::EnQwerty,
+            &stats,
+            &bigrams,
+            &corpus,
+            AdaptiveSubMode::ExamRhythm,
+            24,
+            &mut r,
+        )
+        .unwrap();
+        assert!(rhythm.iter().any(|w| w.ends_with('.') || w.ends_with(',')));
+        assert!(rhythm.iter().any(|w| w.chars().next().is_some_and(|c| c.is_ascii_uppercase())));
+
+        // 4. Rolling EMA recovers from early errors without lifelong penalty
+        let mut ema_stats = default_key_stats(LayoutKind::EnQwerty);
+        for _ in 0..5 {
+            record_key_telemetry_only(&mut ema_stats, "a", Some(400.0), false, &settings);
+        }
+        let after_errors = ema_stats[0].rolling_error_rate;
+        assert!(after_errors > 0.5);
+        for _ in 0..45 {
+            record_key_telemetry_only(&mut ema_stats, "a", Some(280.0), true, &settings);
+        }
+        assert!(
+            ema_stats[0].rolling_error_rate < 0.06,
+            "expected rolling EMA to recover below 6%, got {}",
+            ema_stats[0].rolling_error_rate
+        );
+        assert!(ema_stats[0].confidence_score >= 85.0);
+
+        // 5. 7-day inactivity decay lowers confidence gently
+        let before_decay = ema_stats[0].confidence_score;
+        ema_stats[0].last_practiced_at = Some((chrono::Utc::now() - chrono::Duration::days(14)).to_rfc3339());
+        recompute_scores(&mut ema_stats[0], &settings);
+        assert!(ema_stats[0].confidence_score < before_decay - 10.0);
+    }
+
+    #[test]
+    fn remington_multi_key_telemetry_tracks_both_matra_and_consonant() {
+        let mut engine = SessionEngine::new().unwrap();
+        engine
+            .start_with_words(LayoutKind::HiRemingtonGail, vec!["कि".to_string()])
+            .unwrap();
+
+        engine.process_key(&key_evt("KeyF", false, false, 100.0)).unwrap();
+        engine.process_key(&key_evt("KeyD", false, false, 250.0)).unwrap();
+
+        let matra_hits = engine.key_stats().iter().find(|k| k.key_id == "ि").unwrap().hits;
+        let ka_hits = engine.key_stats().iter().find(|k| k.key_id == "क").unwrap().hits;
+        assert_eq!(matra_hits, 1, "expected short-i matra telemetry hit");
+        assert_eq!(ka_hits, 1, "expected consonant क telemetry hit");
+    }
+
+    #[test]
+    fn curriculum_lengths_stages_and_strict_gates() {
+        use std::collections::HashMap;
+        use crate::curriculum::{
+            LessonLength, evaluate_lesson_gate, generate_lesson_by_id_with_length,
+        };
+
+        let corpus = Corpus::load_embedded().unwrap();
+        let intro_q = generate_lesson_by_id_with_length(LayoutKind::EnQwerty, "u01-l01", &corpus, LessonLength::QuickRevision).unwrap();
+        let intro_s = generate_lesson_by_id_with_length(LayoutKind::EnQwerty, "u01-l01", &corpus, LessonLength::Standard).unwrap();
+        let intro_i = generate_lesson_by_id_with_length(LayoutKind::EnQwerty, "u01-l01", &corpus, LessonLength::Intensive).unwrap();
+        assert!(intro_q.words.len() < intro_s.words.len());
+        assert!(intro_s.words.len() < intro_i.words.len());
+        assert_eq!(intro_s.words.len(), 40);
+        assert!(intro_s.stage_markers.len() >= 3);
+
+        let boss = generate_lesson_by_id_with_length(LayoutKind::EnQwerty, "u01-l25", &corpus, LessonLength::Standard).unwrap();
+        assert_eq!(boss.kind, LessonKind::ReviewChallenge);
+        assert_eq!(boss.words.len(), 90);
+        assert!(boss.stage_markers.len() >= 4);
+
+        // Strict focus-key failure blocks passing even when global WPM/Acc look great
+        let mut focus = HashMap::new();
+        focus.insert("j".to_string(), (3, 3)); // 50% < 88%
+        let fail_focus = evaluate_lesson_gate(LessonKind::Words, 40.0, 96.0, 92.0, 1.0, 25.0, 92.0, &focus);
+        assert!(!fail_focus.passed);
+        assert_eq!(fail_focus.failed_focus_keys, vec!["j"]);
+        assert!(fail_focus.stars_earned < 3);
+
+        // Boss error cap > 6% blocks passing
+        let fail_boss = evaluate_lesson_gate(LessonKind::ReviewChallenge, 40.0, 96.0, 92.0, 7.5, 25.0, 95.0, &HashMap::new());
+        assert!(!fail_boss.passed);
+        assert!(fail_boss.failed_reasons.iter().any(|r| r.code == "error_cap"));
+
+        // Consistency gate keeps 4/5 stars honest
+        let three_not_four = evaluate_lesson_gate(LessonKind::Words, 45.0, 99.0, 70.0, 0.5, 25.0, 92.0, &HashMap::new());
+        assert!(three_not_four.passed);
+        assert_eq!(three_not_four.stars_earned, 3);
+    }
+
+    #[test]
+    fn real_vs_final_accuracy_tracks_backspace_correction() {
+        let mut engine = SessionEngine::new().unwrap();
+        engine
+            .start_with_words(LayoutKind::EnQwerty, vec!["hi".to_string(), "ok".to_string()])
+            .unwrap();
+        engine.process_key(&key_evt("KeyH", false, false, 100.0)).unwrap();
+        engine.process_key(&key_evt("KeyX", false, false, 200.0)).unwrap(); // raw miss
+        engine.process_key(&key_evt("Backspace", false, false, 300.0)).unwrap();
+        let d = engine.process_key(&key_evt("KeyI", false, false, 400.0)).unwrap();
+        // Corrected 'x' -> 'i': final_accuracy should be 100%, real_accuracy ~66.7%
+        assert!(d.metrics.real_accuracy < 90.0);
+        assert!(d.metrics.final_accuracy >= 99.0);
+    }
+
+    #[test]
+    fn cross_mode_learning_updates_radar_without_unlocking_adaptive_keys() {
+        let mut engine = SessionEngine::new().unwrap();
+        let mut s = engine.settings().clone();
+        s.cross_mode_learning = true;
+        engine.update_settings(s).unwrap();
+
+        engine
+            .start_exam_session(LayoutKind::EnQwerty, "aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa".to_string(), 60, true)
+            .unwrap();
+        for i in 0..30 {
+            engine.process_key(&key_evt("KeyA", false, false, 100.0 + i as f64 * 120.0)).unwrap();
+            if (i + 1) % 3 == 0 {
+                engine.process_key(&key_evt("Space", false, false, 160.0 + i as f64 * 120.0)).unwrap();
+            }
+        }
+        let a_stat = engine.key_stats().iter().find(|k| k.key_id == "a").unwrap();
+        assert!(a_stat.hits >= 20, "expected cross-mode telemetry hits on 'a'");
+        // 'e' (index 7) MUST stay locked because Exam mode never unlocks Smart Adaptive keys
+        assert!(!engine.key_stats()[7].unlocked);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use std::path::Path;
 
 use tauri::State;
 
+use aksharflow_core::adaptive::StartingLevel;
 use aksharflow_core::corpus::ExamPassage;
 use aksharflow_core::curriculum::{JungleRoadmapSnapshot, LessonCompletionResult};
 use aksharflow_core::keymap::{KeyInputEvent, KeycapDescriptor, LayoutKind, layout_keycaps};
@@ -252,6 +253,23 @@ pub fn reset_layout_progress(
         .map_err(|_| "Engine state lock poisoned".to_string())?;
     engine
         .reset_layout_progress(layout)
+        .map_err(|e| e.to_string())
+}
+
+/// Applies a starting skill tier (`beginner` / `intermediate` / `exam_speed`) for `layout`.
+#[tauri::command]
+#[specta::specta]
+pub fn apply_starting_level(
+    state: State<'_, AppState>,
+    layout: LayoutKind,
+    level: StartingLevel,
+) -> Result<BootstrapSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine state lock poisoned".to_string())?;
+    engine
+        .apply_starting_level(layout, level)
         .map_err(|e| e.to_string())
 }
 

@@ -21,6 +21,7 @@ import type {
   SessionRecord,
   SessionSnapshot_Serialize,
   SessionSummary,
+  StartingLevel,
   UnlockedKeyEvent,
 } from "@/lib/bindings";
 
@@ -36,6 +37,9 @@ const INITIAL_METRICS: LiveMetrics = {
   net_wpm: 0,
   kph: 0,
   accuracy: 100,
+  real_accuracy: 100,
+  final_accuracy: 100,
+  error_rate: 0,
   consistency: 100,
   elapsed_ms: 0,
   keystrokes: 0,
@@ -52,6 +56,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   target_accuracy: 95,
   unlock_threshold: 85,
   zen_mode: false,
+  adaptive_sub_mode: "flow_words",
+  starting_level: "beginner",
+  lesson_length: "standard",
+  progression_mode: "recommended",
+  cross_mode_learning: true,
   updated_at: "",
 };
 
@@ -129,6 +138,7 @@ export interface TypingState {
   exportProgressBackup: () => Promise<string | null>;
   importProgressBackup: (replace: boolean) => Promise<boolean>;
   resetCurrentLayout: () => Promise<void>;
+  applyStartingLevel: (level: StartingLevel) => Promise<void>;
   dismissUnlockToast: () => void;
 
   // Jungle Journey actions
@@ -401,6 +411,14 @@ export const useTypingStore = create<TypingState>((set, get) => ({
 
   resetCurrentLayout: async () => {
     const boot = await backend.resetLayoutProgress(get().layout);
+    get().applyBootstrap(boot);
+    if (get().activeTab === "analytics") {
+      await get().refreshAnalytics();
+    }
+  },
+
+  applyStartingLevel: async (level) => {
+    const boot = await backend.applyStartingLevel(get().layout, level);
     get().applyBootstrap(boot);
     if (get().activeTab === "analytics") {
       await get().refreshAnalytics();

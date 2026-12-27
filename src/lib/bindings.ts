@@ -24,17 +24,19 @@ export const commands = {
 	/**  Processes a physical or touch-keyboard key event and returns only a lightweight state delta. */
 	processKeyEvent: (event: KeyInputEvent, options?: InvokeOptions) => __TAURI_INVOKE<KeyEventDelta_Serialize>("process_key_event", { event }, options),
 	/**  Ends the active typing session, persists summary telemetry, and returns metrics. */
-	finishSession: (options?: InvokeOptions) => __TAURI_INVOKE<SessionSummary>("finish_session", undefined, options),
+	finishSession: (options?: InvokeOptions) => __TAURI_INVOKE<SessionSummary_Serialize>("finish_session", undefined, options),
 	/**  Returns per-key accuracy/latency telemetry, Jungle star mastery, and session history for `layout`. */
 	getAnalytics: (layout: LayoutKind, options?: InvokeOptions) => __TAURI_INVOKE<AnalyticsSnapshot_Serialize>("get_analytics", { layout }, options),
 	/**  Persists updated settings and recomputes per-key confidence scores. */
-	updateSettings: (settings: AppSettings, options?: InvokeOptions) => __TAURI_INVOKE<AppSettings>("update_settings", { settings }, options),
+	updateSettings: (settings: AppSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<AppSettings_Serialize>("update_settings", { settings }, options),
 	/**  Exports settings, key stats, sessions, passages, and lesson progress as JSON to `path`. */
 	exportBackupFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<ExportResult>("export_backup_file", { path }, options),
 	/**  Imports and validates a `.json` backup file (`replace = true` overwrites, `false` merges). */
 	importBackupFile: (path: string, replace: boolean, options?: InvokeOptions) => __TAURI_INVOKE<BootstrapSnapshot_Serialize>("import_backup_file", { path, replace }, options),
 	/**  Resets Smart Adaptive unlocked keys and telemetry for `layout` back to Home Row. */
 	resetLayoutProgress: (layout: LayoutKind, options?: InvokeOptions) => __TAURI_INVOKE<BootstrapSnapshot_Serialize>("reset_layout_progress", { layout }, options),
+	/**  Applies a starting skill tier (`beginner` / `intermediate` / `exam_speed`) for `layout`. */
+	applyStartingLevel: (layout: LayoutKind, level: StartingLevel, options?: InvokeOptions) => __TAURI_INVOKE<BootstrapSnapshot_Serialize>("apply_starting_level", { layout, level }, options),
 	/**  Lists built-in CPCT/SSC exam passages combined with user-saved custom passages. */
 	listExamPassages: (options?: InvokeOptions) => __TAURI_INVOKE<ExamPassage_Serialize[]>("list_exam_passages", undefined, options),
 	/**  Saves a custom practice/exam passage to SQLite. */
@@ -47,7 +49,10 @@ export const commands = {
 
 /* Types */
 /**  Metadata attached to `SessionSnapshot` when running a Jungle Journey lesson or Mini-Game. */
-export type ActiveLessonMeta = {
+export type ActiveLessonMeta = ActiveLessonMeta_Serialize | ActiveLessonMeta_Deserialize;
+
+/**  Metadata attached to `SessionSnapshot` when running a Jungle Journey lesson or Mini-Game. */
+export type ActiveLessonMeta_Deserialize = {
 	id: string,
 	unit_number: number,
 	lesson_in_unit: number,
@@ -58,7 +63,34 @@ export type ActiveLessonMeta = {
 	focus_keys: string[],
 	target_wpm: number | null,
 	min_accuracy: number | null,
+	stage_markers?: LessonStageMarker[],
 };
+
+/**  Metadata attached to `SessionSnapshot` when running a Jungle Journey lesson or Mini-Game. */
+export type ActiveLessonMeta_Serialize = {
+	id: string,
+	unit_number: number,
+	lesson_in_unit: number,
+	global_number: number,
+	kind: LessonKind,
+	title_en: string,
+	title_hi: string,
+	focus_keys: string[],
+	target_wpm: number | null,
+	min_accuracy: number | null,
+	stage_markers: LessonStageMarker[],
+};
+
+/**  Practice sub-modes inside Smart Adaptive v2. */
+export type AdaptiveSubMode = 
+/**  High-variety real words weighted toward weak keys and weak bigrams. */
+"flow_words" | 
+/**  Keybr-style pronounceable Markov pseudo-words built from unlocked keys. */
+"reflex_pseudo" | 
+/**  Targeted drills focused on the learner's slowest / most error-prone 2-key transitions. */
+"bigram_sniper" | 
+/**  Real sentences mixed with capitals, numbers, and punctuation once 15+ keys unlock. */
+"exam_rhythm";
 
 /**  Aggregate analytics payload for a layout, including Jungle Journey star mastery. */
 export type AnalyticsSnapshot = AnalyticsSnapshot_Serialize | AnalyticsSnapshot_Deserialize;
@@ -78,6 +110,7 @@ export type AnalyticsSnapshot_Deserialize = {
 	jungle_max_stars: number,
 	jungle_completed_lessons: number,
 	jungle_total_lessons: number,
+	top_weak_bigrams?: BigramStatRecord_Deserialize[],
 };
 
 /**  Aggregate analytics payload for a layout, including Jungle Journey star mastery. */
@@ -95,10 +128,14 @@ export type AnalyticsSnapshot_Serialize = {
 	jungle_max_stars: number,
 	jungle_completed_lessons: number,
 	jungle_total_lessons: number,
+	top_weak_bigrams: BigramStatRecord_Serialize[],
 };
 
 /**  Persisted application & adaptive learning preferences. */
-export type AppSettings = {
+export type AppSettings = AppSettings_Serialize | AppSettings_Deserialize;
+
+/**  Persisted application & adaptive learning preferences. */
+export type AppSettings_Deserialize = {
 	ui_lang: string,
 	theme: string,
 	sound_profile: string,
@@ -108,6 +145,61 @@ export type AppSettings = {
 	target_accuracy: number | null,
 	unlock_threshold: number | null,
 	zen_mode: boolean,
+	adaptive_sub_mode?: AdaptiveSubMode,
+	starting_level?: StartingLevel,
+	lesson_length?: LessonLength,
+	progression_mode?: ProgressionMode,
+	cross_mode_learning?: boolean,
+	updated_at: string,
+};
+
+/**  Persisted application & adaptive learning preferences. */
+export type AppSettings_Serialize = {
+	ui_lang: string,
+	theme: string,
+	sound_profile: string,
+	sound_volume: number | null,
+	active_layout: LayoutKind,
+	target_wpm: number | null,
+	target_accuracy: number | null,
+	unlock_threshold: number | null,
+	zen_mode: boolean,
+	adaptive_sub_mode: AdaptiveSubMode,
+	starting_level: StartingLevel,
+	lesson_length: LessonLength,
+	progression_mode: ProgressionMode,
+	cross_mode_learning: boolean,
+	updated_at: string,
+};
+
+/**  Persisted telemetry for a 2-key transition (bigram) such as `th`, `qu`, or `क→ि`. */
+export type BigramStatRecord = BigramStatRecord_Serialize | BigramStatRecord_Deserialize;
+
+/**  Persisted telemetry for a 2-key transition (bigram) such as `th`, `qu`, or `क→ि`. */
+export type BigramStatRecord_Deserialize = {
+	layout: LayoutKind,
+	/**  Canonical transition pair formatted as `prev+next` (or `prevnext` for EN ASCII). */
+	pair: string,
+	hits: number,
+	misses: number,
+	ema_error_rate: number | null,
+	ema_latency_ms: number | null,
+	weakness_weight: number | null,
+	last_practiced_at?: string | null,
+	updated_at: string,
+};
+
+/**  Persisted telemetry for a 2-key transition (bigram) such as `th`, `qu`, or `क→ि`. */
+export type BigramStatRecord_Serialize = {
+	layout: LayoutKind,
+	/**  Canonical transition pair formatted as `prev+next` (or `prevnext` for EN ASCII). */
+	pair: string,
+	hits: number,
+	misses: number,
+	ema_error_rate: number | null,
+	ema_latency_ms: number | null,
+	weakness_weight: number | null,
+	last_practiced_at: string | null,
 	updated_at: string,
 };
 
@@ -116,7 +208,7 @@ export type BootstrapSnapshot = BootstrapSnapshot_Serialize | BootstrapSnapshot_
 
 /**  Full bootstrap payload sent on app launch, layout switch, backup import, or progress reset. */
 export type BootstrapSnapshot_Deserialize = {
-	settings: AppSettings,
+	settings: AppSettings_Deserialize,
 	session: SessionSnapshot_Deserialize,
 	key_stats: KeyStatRecord_Deserialize[],
 	recent_sessions: SessionRecord[],
@@ -124,7 +216,7 @@ export type BootstrapSnapshot_Deserialize = {
 
 /**  Full bootstrap payload sent on app launch, layout switch, backup import, or progress reset. */
 export type BootstrapSnapshot_Serialize = {
-	settings: AppSettings,
+	settings: AppSettings_Serialize,
 	session: SessionSnapshot_Serialize,
 	key_stats: KeyStatRecord_Serialize[],
 	recent_sessions: SessionRecord[],
@@ -190,7 +282,7 @@ export type GameKeyResult_Deserialize = {
 	popped: boolean,
 	is_error: boolean,
 	sound_kind: KeySoundKind,
-	metrics: LiveMetrics,
+	metrics: LiveMetrics_Deserialize,
 };
 
 /**  Result returned by `resolve_game_keystroke` for the Falling Words / Balloon Pop Mini-Game. */
@@ -203,7 +295,7 @@ export type GameKeyResult_Serialize = {
 	popped: boolean,
 	is_error: boolean,
 	sound_kind: KeySoundKind,
-	metrics: LiveMetrics,
+	metrics: LiveMetrics_Serialize,
 };
 
 /**  Visual state of an individual grapheme cluster in the typing stage. */
@@ -238,7 +330,7 @@ export type KeyEventDelta_Deserialize = {
 	committed_updates: GraphemeUpdate[],
 	pending_ime_preview?: string | null,
 	next_key_hint?: NextKeyHint | null,
-	metrics: LiveMetrics,
+	metrics: LiveMetrics_Deserialize,
 	sound_kind: KeySoundKind,
 	line_completed: boolean,
 	next_line?: LineRolloverPayload | null,
@@ -255,7 +347,7 @@ export type KeyEventDelta_Serialize = {
 	committed_updates: GraphemeUpdate[],
 	pending_ime_preview: string | null,
 	next_key_hint: NextKeyHint | null,
-	metrics: LiveMetrics,
+	metrics: LiveMetrics_Serialize,
 	sound_kind: KeySoundKind,
 	line_completed: boolean,
 	next_line: LineRolloverPayload | null,
@@ -291,6 +383,10 @@ export type KeyStatRecord_Deserialize = {
 	hits: number,
 	misses: number,
 	ema_latency_ms: number | null,
+	/**  Rolling EMA error rate (0..1) so early mistakes don't haunt a key forever. */
+	rolling_error_rate?: number | null,
+	/**  Count of recent rolling attempts tracked for `rolling_error_rate`. */
+	recent_attempts?: number,
 	confidence_score: number | null,
 	weakness_weight: number | null,
 	last_practiced_at?: string | null,
@@ -309,6 +405,10 @@ export type KeyStatRecord_Serialize = {
 	hits: number,
 	misses: number,
 	ema_latency_ms: number | null,
+	/**  Rolling EMA error rate (0..1) so early mistakes don't haunt a key forever. */
+	rolling_error_rate: number | null,
+	/**  Count of recent rolling attempts tracked for `rolling_error_rate`. */
+	recent_attempts: number,
 	confidence_score: number | null,
 	weakness_weight: number | null,
 	last_practiced_at: string | null,
@@ -357,8 +457,17 @@ export type LessonCompletionResult_Deserialize = {
 	passed: boolean,
 	net_wpm: number | null,
 	accuracy: number | null,
+	real_accuracy?: number | null,
+	final_accuracy?: number | null,
+	consistency?: number | null,
+	error_rate?: number | null,
 	target_wpm: number | null,
 	min_accuracy: number | null,
+	required_accuracy?: number | null,
+	required_wpm?: number | null,
+	max_error_rate?: number | null,
+	failed_reasons?: LessonFailReason_Deserialize[],
+	failed_focus_keys?: string[],
 	next_lesson_id?: string | null,
 	next_lesson_unlocked: boolean,
 };
@@ -374,14 +483,55 @@ export type LessonCompletionResult_Serialize = {
 	passed: boolean,
 	net_wpm: number | null,
 	accuracy: number | null,
+	real_accuracy: number | null,
+	final_accuracy: number | null,
+	consistency: number | null,
+	error_rate: number | null,
 	target_wpm: number | null,
 	min_accuracy: number | null,
+	required_accuracy: number | null,
+	required_wpm: number | null,
+	max_error_rate: number | null,
+	failed_reasons: LessonFailReason_Serialize[],
+	failed_focus_keys: string[],
 	next_lesson_id: string | null,
 	next_lesson_unlocked: boolean,
 };
 
+/**  Structured explanation when a learner misses a strict pass requirement. */
+export type LessonFailReason = LessonFailReason_Serialize | LessonFailReason_Deserialize;
+
+/**  Structured explanation when a learner misses a strict pass requirement. */
+export type LessonFailReason_Deserialize = {
+	code: string,
+	label_en: string,
+	label_hi: string,
+	actual: number | null,
+	required: number | null,
+	focus_key?: string | null,
+};
+
+/**  Structured explanation when a learner misses a strict pass requirement. */
+export type LessonFailReason_Serialize = {
+	code: string,
+	label_en: string,
+	label_hi: string,
+	actual: number | null,
+	required: number | null,
+	focus_key: string | null,
+};
+
 /**  Pedagogical activity type assigned to each lesson node in the 800-lesson Jungle Journey. */
 export type LessonKind = "key_intro" | "drill" | "words" | "sentences" | "review_challenge" | "mini_game";
+
+/**  User-selectable multiplier for Jungle lesson length. */
+export type LessonLength = 
+/**  0.6× length for quick revision. */
+"quick_revision" | 
+/**  1.0× recommended teaching length (1–3 min per lesson). */
+"standard" | 
+/**  1.5× length for deep muscle memory & stamina. */
+"intensive";
 
 /**  Compact node summary rendered inside the interactive Jungle Roadmap. */
 export type LessonNodeSummary = {
@@ -403,6 +553,13 @@ export type LessonNodeSummary = {
 	attempts: number,
 };
 
+/**  Internal micro-stage marker inside a multi-stage lesson (`Warm-up → Core Pattern → Word Mix`). */
+export type LessonStageMarker = {
+	label_en: string,
+	label_hi: string,
+	start_word_index: number,
+};
+
 /**  New line payload sent inside `KeyEventDelta` only when a line completes and rolls over. */
 export type LineRolloverPayload = {
 	line_index: number,
@@ -411,11 +568,40 @@ export type LineRolloverPayload = {
 };
 
 /**  Live typing performance snapshot included inside `KeyEventDelta`. */
-export type LiveMetrics = {
+export type LiveMetrics = LiveMetrics_Serialize | LiveMetrics_Deserialize;
+
+/**  Live typing performance snapshot included inside `KeyEventDelta`. */
+export type LiveMetrics_Deserialize = {
 	gross_wpm: number | null,
 	net_wpm: number | null,
 	kph: number | null,
+	/**  Raw accuracy before backspace corrections (same as `real_accuracy`). */
 	accuracy: number | null,
+	/**  EdClub-style Real Accuracy: raw correct keystrokes / total printable keystrokes. */
+	real_accuracy?: number | null,
+	/**  Final Accuracy after backspace fixes: (committed slots - uncorrected errors) / committed slots. */
+	final_accuracy?: number | null,
+	/**  Uncorrected error rate as a percentage of total keystrokes (SSC/CPCT error cap metric). */
+	error_rate?: number | null,
+	consistency: number | null,
+	elapsed_ms: number,
+	keystrokes: number,
+	errors: number,
+};
+
+/**  Live typing performance snapshot included inside `KeyEventDelta`. */
+export type LiveMetrics_Serialize = {
+	gross_wpm: number | null,
+	net_wpm: number | null,
+	kph: number | null,
+	/**  Raw accuracy before backspace corrections (same as `real_accuracy`). */
+	accuracy: number | null,
+	/**  EdClub-style Real Accuracy: raw correct keystrokes / total printable keystrokes. */
+	real_accuracy: number | null,
+	/**  Final Accuracy after backspace fixes: (committed slots - uncorrected errors) / committed slots. */
+	final_accuracy: number | null,
+	/**  Uncorrected error rate as a percentage of total keystrokes (SSC/CPCT error cap metric). */
+	error_rate: number | null,
 	consistency: number | null,
 	elapsed_ms: number,
 	keystrokes: number,
@@ -433,6 +619,13 @@ export type NextKeyHint = {
 
 /**  Active training mode inside `SessionEngine`. */
 export type PracticeMode = "adaptive" | "weak_drill" | "exam" | "jungle" | "mini_game";
+
+/**  Controls whether Jungle Roadmap allows jumping ahead with a warning or hard-locks lessons. */
+export type ProgressionMode = 
+/**  Soft-unlock with Jump Ahead warning; strict pass gate controls badges & stars. */
+"recommended" | 
+/**  Hard-locks next lesson until the previous lesson passes (>= 3 stars strict gate). */
+"strict_mastery";
 
 /**  Persisted completed typing session summary row. */
 export type SessionRecord = {
@@ -460,7 +653,7 @@ export type SessionSnapshot_Deserialize = {
 	mode: PracticeMode,
 	allow_backspace: boolean,
 	exam_duration_secs?: number | null,
-	lesson_meta?: ActiveLessonMeta | null,
+	lesson_meta?: ActiveLessonMeta_Deserialize | null,
 	line_index: number,
 	words: string[],
 	graphemes: string[],
@@ -475,7 +668,7 @@ export type SessionSnapshot_Serialize = {
 	mode: PracticeMode,
 	allow_backspace: boolean,
 	exam_duration_secs: number | null,
-	lesson_meta: ActiveLessonMeta | null,
+	lesson_meta: ActiveLessonMeta_Serialize | null,
 	line_index: number,
 	words: string[],
 	graphemes: string[],
@@ -484,13 +677,34 @@ export type SessionSnapshot_Serialize = {
 };
 
 /**  Final summary returned when ending a session or exam. */
-export type SessionSummary = {
+export type SessionSummary = SessionSummary_Serialize | SessionSummary_Deserialize;
+
+/**  Final summary returned when ending a session or exam. */
+export type SessionSummary_Deserialize = {
 	session_id: string,
 	layout: LayoutKind,
 	mode: PracticeMode,
 	lines_completed: number,
-	metrics: LiveMetrics,
+	metrics: LiveMetrics_Deserialize,
 };
+
+/**  Final summary returned when ending a session or exam. */
+export type SessionSummary_Serialize = {
+	session_id: string,
+	layout: LayoutKind,
+	mode: PracticeMode,
+	lines_completed: number,
+	metrics: LiveMetrics_Serialize,
+};
+
+/**  Starting skill tier so experienced typists don't have to grind Home Row from scratch. */
+export type StartingLevel = 
+/**  Starts with the initial Home Row keys unlocked. */
+"beginner" | 
+/**  Unlocks primary unshifted alphabet / Devanagari core keys immediately. */
+"intermediate" | 
+/**  Unlocks every key in the layout so fast typists focus purely on weak keys & speed. */
+"exam_speed";
 
 /**  Unit container grouping 25 sequential lesson nodes for the Jungle Map UI. */
 export type UnitSummary = {

@@ -6,11 +6,11 @@ use tauri::Manager;
 use tauri_specta::{Builder, collect_commands};
 
 use crate::commands::{
-    complete_jungle_lesson, export_backup_file, finish_session, get_analytics,
-    get_bootstrap_state, get_jungle_roadmap, get_layout_keycaps, import_backup_file,
-    list_custom_passages, list_exam_passages, process_key_event, reset_layout_progress,
-    resolve_game_keystroke, save_custom_passage, start_exam_session, start_jungle_lesson,
-    start_session, start_weak_key_drill, update_settings,
+    apply_starting_level, complete_jungle_lesson, export_backup_file, finish_session,
+    get_analytics, get_bootstrap_state, get_jungle_roadmap, get_layout_keycaps,
+    import_backup_file, list_custom_passages, list_exam_passages, process_key_event,
+    reset_layout_progress, resolve_game_keystroke, save_custom_passage, start_exam_session,
+    start_jungle_lesson, start_session, start_weak_key_drill, update_settings,
 };
 use crate::state::AppState;
 
@@ -31,6 +31,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         export_backup_file,
         import_backup_file,
         reset_layout_progress,
+        apply_starting_level,
         list_exam_passages,
         save_custom_passage,
         list_custom_passages,

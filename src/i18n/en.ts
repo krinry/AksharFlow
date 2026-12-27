@@ -18,6 +18,9 @@ export interface Dictionary {
     grossWpm: string;
     kph: string;
     accuracy: string;
+    realAccuracy: string;
+    finalAccuracy: string;
+    errorRate: string;
     consistency: string;
     errors: string;
     line: string;
@@ -46,6 +49,24 @@ export interface Dictionary {
     keyUnlockedTitle: string;
     confidenceLabel: string;
     heatmap: string;
+    subModes: {
+      flow_words: string;
+      reflex_pseudo: string;
+      bigram_sniper: string;
+      exam_rhythm: string;
+    };
+    subModeHints: {
+      flow_words: string;
+      reflex_pseudo: string;
+      bigram_sniper: string;
+      exam_rhythm: string;
+    };
+    startingLevel: string;
+    startingLevels: {
+      beginner: string;
+      intermediate: string;
+      exam_speed: string;
+    };
   };
   exam: {
     title: string;
@@ -77,6 +98,8 @@ export interface Dictionary {
     avgAccuracy: string;
     trendTitle: string;
     weakKeysTitle: string;
+    weakBigramsTitle: string;
+    practiceWeakBigrams: string;
     practiceWeakKeys: string;
     historyTitle: string;
     mode: string;
@@ -95,6 +118,20 @@ export interface Dictionary {
     targetAccuracy: string;
     unlockThreshold: string;
     volume: string;
+    startingLevel: string;
+    lessonLength: string;
+    lessonLengths: {
+      quick_revision: string;
+      standard: string;
+      intensive: string;
+    };
+    progressionMode: string;
+    progressionModes: {
+      recommended: string;
+      strict_mastery: string;
+    };
+    crossModeLearning: string;
+    crossModeLearningHint: string;
     backupTitle: string;
     exportJson: string;
     importMerge: string;
@@ -160,6 +197,10 @@ export interface Dictionary {
     jumpWarningConfirm: string;
     jumpWarningCancel: string;
     anyLessonNote: string;
+    strictLockedNote: string;
+    strictLockedToast: string;
+    retryFocusedDrill: string;
+    stageLabel: string;
     continueNext: string;
     backToMap: string;
     focusKeys: string;
@@ -216,6 +257,9 @@ export const en: Dictionary = {
     grossWpm: "Gross",
     kph: "CPCT KPH",
     accuracy: "Accuracy",
+    realAccuracy: "Real Acc",
+    finalAccuracy: "Final Acc",
+    errorRate: "Error %",
     consistency: "Consistency",
     errors: "Errors",
     line: "Line",
@@ -244,6 +288,24 @@ export const en: Dictionary = {
     keyUnlockedTitle: "New Key Unlocked",
     confidenceLabel: "Confidence",
     heatmap: "Heatmap",
+    subModes: {
+      flow_words: "Flow Words",
+      reflex_pseudo: "Pseudo-Words",
+      bigram_sniper: "Bigram Sniper",
+      exam_rhythm: "Exam Rhythm",
+    },
+    subModeHints: {
+      flow_words: "3,800+ real words weighted toward weak keys",
+      reflex_pseudo: "Keybr-style Markov pseudo-words for pure finger reflex",
+      bigram_sniper: "Drill your slowest 2-key transitions",
+      exam_rhythm: "Capitals, punctuation & numbers (15+ keys)",
+    },
+    startingLevel: "Starting Level",
+    startingLevels: {
+      beginner: "Beginner (Home Row)",
+      intermediate: "Intermediate (Core Alpha)",
+      exam_speed: "Exam Speed (All Keys)",
+    },
   },
   exam: {
     title: "CPCT / SSC Timed Exam",
@@ -275,6 +337,8 @@ export const en: Dictionary = {
     avgAccuracy: "Avg Accuracy",
     trendTitle: "WPM & Accuracy Trend",
     weakKeysTitle: "Top 5 Weakest Keys",
+    weakBigramsTitle: "Slowest 2-Key Transitions",
+    practiceWeakBigrams: "Drill Bigrams",
     practiceWeakKeys: "Practice Weak Keys",
     historyTitle: "Recent Session History",
     mode: "Mode",
@@ -293,6 +357,20 @@ export const en: Dictionary = {
     targetAccuracy: "Min Accuracy (%)",
     unlockThreshold: "Unlock Confidence (%)",
     volume: "Audio Volume",
+    startingLevel: "Adaptive Starting Level",
+    lessonLength: "Jungle Lesson Length",
+    lessonLengths: {
+      quick_revision: "Quick (0.6×)",
+      standard: "Standard (1.0×)",
+      intensive: "Intensive (1.5×)",
+    },
+    progressionMode: "Jungle Progression Mode",
+    progressionModes: {
+      recommended: "Recommended (Jump Warning)",
+      strict_mastery: "Strict Mastery (Locked)",
+    },
+    crossModeLearning: "Cross-Mode Weak-Key Radar",
+    crossModeLearningHint: "Feed Jungle & Exam errors into weak-key radar without unlocking Adaptive keys.",
     backupTitle: "Local Backup & Progress (.json)",
     exportJson: "Export Progress (.json)",
     importMerge: "Import & Merge",
@@ -358,6 +436,10 @@ export const en: Dictionary = {
     jumpWarningConfirm: "Yes, Open Lesson",
     jumpWarningCancel: "Cancel",
     anyLessonNote: "All 800 lessons are open — jump ahead anytime with a quick reminder.",
+    strictLockedNote: "Strict Mastery mode active — clear the previous lesson with 3+ stars to unlock.",
+    strictLockedToast: "Pass the previous lesson with 3+ stars to unlock this node.",
+    retryFocusedDrill: "Retry Focused Drill",
+    stageLabel: "Stage",
     continueNext: "Continue Next",
     backToMap: "Back to Map",
     focusKeys: "Focus Keys",

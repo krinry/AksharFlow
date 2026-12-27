@@ -15,6 +15,7 @@ import {
   type LessonCompletionResult_Serialize,
   type SessionSnapshot_Serialize,
   type SessionSummary,
+  type StartingLevel,
 } from "@/lib/bindings";
 
 const WEB_STORAGE_KEY = "aksharflow_backup_v1";
@@ -53,6 +54,7 @@ type WasmEngineInstance = {
   export_backup_json: () => string;
   import_backup_json: (raw_json: string, replace: boolean) => string;
   reset_layout_progress: (layout: string) => string;
+  apply_starting_level: (layout: string, level: string) => string;
   list_exam_passages: () => string;
   save_custom_passage: (title: string, language: string, content: string) => string;
   list_custom_passages: () => string;
@@ -308,6 +310,19 @@ export const backend = {
     if (isTauriRuntime()) return commands.resetLayoutProgress(layout);
     const engine = await getWasmEngine();
     const boot = parseJson<BootstrapSnapshot_Serialize>(engine.reset_layout_progress(layout));
+    persistWebBackup(engine);
+    return boot;
+  },
+
+  async applyStartingLevel(
+    layout: LayoutKind,
+    level: StartingLevel,
+  ): Promise<BootstrapSnapshot_Serialize> {
+    if (isTauriRuntime()) return commands.applyStartingLevel(layout, level);
+    const engine = await getWasmEngine();
+    const boot = parseJson<BootstrapSnapshot_Serialize>(
+      engine.apply_starting_level(layout, level),
+    );
     persistWebBackup(engine);
     return boot;
   },

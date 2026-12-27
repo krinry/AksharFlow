@@ -14,7 +14,13 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getDictionary } from "@/i18n/useTranslation";
-import type { CurriculumStage, LessonKind, LessonNodeSummary, UnitSummary } from "@/lib/bindings";
+import type {
+  CurriculumStage,
+  LessonKind,
+  LessonLength,
+  LessonNodeSummary,
+  UnitSummary,
+} from "@/lib/bindings";
 import { useTypingStore } from "@/stores/useTypingStore";
 import { cn } from "@/lib/utils";
 
@@ -52,10 +58,16 @@ export function JungleMap() {
   const roadmapError = useTypingStore((s) => s.roadmapError);
   const loadJungleRoadmap = useTypingStore((s) => s.loadJungleRoadmap);
   const startJungleLesson = useTypingStore((s) => s.startJungleLesson);
+  const settings = useTypingStore((s) => s.settings);
+  const updateAdaptiveSettings = useTypingStore((s) => s.updateAdaptiveSettings);
 
   const [selectedStage, setSelectedStage] = useState<"all" | CurriculumStage>("all");
   const [selectedUnitNum, setSelectedUnitNum] = useState<number>(1);
   const [pendingJumpLesson, setPendingJumpLesson] = useState<LessonNodeSummary | null>(null);
+  const [strictLockMsg, setStrictLockMsg] = useState<string | null>(null);
+
+  const progressionMode = settings.progression_mode ?? "recommended";
+  const lessonLength: LessonLength = settings.lesson_length ?? "standard";
 
   const t = getDictionary(uiLang);
   const isHindi = layout !== "en_qwerty";
@@ -97,8 +109,11 @@ export function JungleMap() {
   }, [pendingJumpLesson]);
 
   const handleOpenLesson = (lesson: LessonNodeSummary) => {
+    setStrictLockMsg(null);
     if (lesson.unlocked) {
       void startJungleLesson(lesson.id);
+    } else if (progressionMode === "strict_mastery") {
+      setStrictLockMsg(t.jungle.strictLockedToast);
     } else {
       setPendingJumpLesson(lesson);
     }
@@ -169,7 +184,30 @@ export function JungleMap() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            className="flex items-center gap-1 rounded-xl border border-border bg-muted/50 p-1"
+            aria-label={t.settings.lessonLength}
+          >
+            {(["quick_revision", "standard", "intensive"] as LessonLength[]).map((len) => {
+              const active = lessonLength === len;
+              return (
+                <button
+                  key={len}
+                  type="button"
+                  onClick={() => void updateAdaptiveSettings({ lesson_length: len })}
+                  className={cn(
+                    "rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                    active
+                      ? "bg-card text-primary shadow-2xs ring-1 ring-border"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {t.settings.lessonLengths[len]}
+                </button>
+              );
+            })}
+          </div>
           <Button
             type="button"
             className="min-h-11 px-4"
@@ -316,7 +354,16 @@ export function JungleMap() {
                 uiLang={uiLang}
                 onSelectLesson={handleOpenLesson}
               />
-              <p className="text-[11px] text-muted-foreground">{t.jungle.anyLessonNote}</p>
+              {strictLockMsg && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
+                  {strictLockMsg}
+                </div>
+              )}
+              <p className="text-[11px] text-muted-foreground">
+                {progressionMode === "strict_mastery"
+                  ? t.jungle.strictLockedNote
+                  : t.jungle.anyLessonNote}
+              </p>
             </section>
           )}
         </div>

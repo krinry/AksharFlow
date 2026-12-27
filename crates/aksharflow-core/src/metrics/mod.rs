@@ -9,14 +9,24 @@ pub struct LiveMetrics {
     pub gross_wpm: f64,
     pub net_wpm: f64,
     pub kph: f64,
+    /// Raw accuracy before backspace corrections (same as `real_accuracy`).
     pub accuracy: f64,
+    /// EdClub-style Real Accuracy: raw correct keystrokes / total printable keystrokes.
+    #[serde(default)]
+    pub real_accuracy: f64,
+    /// Final Accuracy after backspace fixes: (committed slots - uncorrected errors) / committed slots.
+    #[serde(default)]
+    pub final_accuracy: f64,
+    /// Uncorrected error rate as a percentage of total keystrokes (SSC/CPCT error cap metric).
+    #[serde(default)]
+    pub error_rate: f64,
     pub consistency: f64,
     pub elapsed_ms: u32,
     pub keystrokes: u32,
     pub errors: u32,
 }
 
-/// Real-time WPM, KPH, accuracy, and keystroke latency consistency tracker.
+/// Real-time WPM, KPH, real/final accuracy, error rate, and latency consistency tracker.
 #[derive(Debug, Default, Clone)]
 pub struct MetricsTracker {
     start_ts_ms: Option<f64>,
@@ -24,6 +34,7 @@ pub struct MetricsTracker {
     total_keystrokes: u32,
     correct_keystrokes: u32,
     error_count: u32,
+    committed_slots: u32,
     uncorrected_errors: u32,
     latencies_ms: Vec<f64>,
 }
@@ -61,9 +72,16 @@ impl MetricsTracker {
         self.uncorrected_errors = count;
     }
 
+    pub fn set_progress_counts(&mut self, committed_slots: u32, uncorrected_errors: u32) {
+        self.committed_slots = committed_slots;
+        self.uncorrected_errors = uncorrected_errors;
+    }
+
     pub fn snapshot(&self, now_ts_ms: Option<f64>) -> LiveMetrics {
         let elapsed_ms = match (self.start_ts_ms, now_ts_ms.or(self.last_ts_ms)) {
-            (Some(start), Some(end)) if end > start => (end - start).round().min(u32::MAX as f64) as u32,
+            (Some(start), Some(end)) if end > start => {
+                (end - start).round().min(u32::MAX as f64) as u32
+            }
             _ => 0,
         };
         let elapsed_minutes = (elapsed_ms as f64) / 60_000.0;
@@ -83,10 +101,24 @@ impl MetricsTracker {
             (0.0, 0.0, 0.0)
         };
 
-        let accuracy = if self.total_keystrokes == 0 {
+        let real_accuracy = if self.total_keystrokes == 0 {
             100.0
         } else {
             round1((self.correct_keystrokes as f64 / self.total_keystrokes as f64) * 100.0)
+        };
+
+        let final_accuracy = if self.committed_slots == 0 && self.total_keystrokes == 0 {
+            100.0
+        } else {
+            let denom = self.committed_slots.max(self.uncorrected_errors).max(1) as f64;
+            let clean = (denom - self.uncorrected_errors as f64).max(0.0);
+            round1((clean / denom * 100.0).clamp(0.0, 100.0))
+        };
+
+        let error_rate = if self.total_keystrokes == 0 {
+            0.0
+        } else {
+            round1(((self.uncorrected_errors as f64 / self.total_keystrokes as f64) * 100.0).clamp(0.0, 100.0))
         };
 
         let consistency = compute_consistency(&self.latencies_ms);
@@ -95,7 +127,10 @@ impl MetricsTracker {
             gross_wpm,
             net_wpm,
             kph,
-            accuracy,
+            accuracy: real_accuracy,
+            real_accuracy,
+            final_accuracy,
+            error_rate,
             consistency,
             elapsed_ms,
             keystrokes: self.total_keystrokes,

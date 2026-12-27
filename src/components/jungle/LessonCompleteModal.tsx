@@ -1,5 +1,15 @@
 import { useEffect } from "react";
-import { ArrowRight, CheckCircle2, Map, RotateCcw, Sparkles, Star, X } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Crosshair,
+  Map,
+  RotateCcw,
+  Sparkles,
+  Star,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getDictionary } from "@/i18n/useTranslation";
 import { useTypingStore } from "@/stores/useTypingStore";
@@ -13,6 +23,7 @@ export function LessonCompleteModal() {
   const exitActiveLessonToMap = useTypingStore((s) => s.exitActiveLessonToMap);
   const restartActiveLesson = useTypingStore((s) => s.restartActiveLesson);
   const startJungleLesson = useTypingStore((s) => s.startJungleLesson);
+  const startWeakKeyDrill = useTypingStore((s) => s.startWeakKeyDrill);
 
   const t = getDictionary(uiLang);
 
@@ -39,6 +50,15 @@ export function LessonCompleteModal() {
       : activeLessonMeta.title_en
     : completion.lesson_id;
 
+  const realAcc = completion.real_accuracy ?? completion.accuracy ?? 0;
+  const finalAcc = completion.final_accuracy ?? completion.accuracy ?? 0;
+  const consistency = completion.consistency ?? 100;
+  const errorRate = completion.error_rate ?? 0;
+  const reqAcc = completion.required_accuracy ?? completion.min_accuracy ?? 90;
+  const reqWpm = completion.required_wpm ?? completion.target_wpm ?? 0;
+  const failedReasons = completion.failed_reasons ?? [];
+  const failedFocusKeys = completion.failed_focus_keys ?? [];
+
   return (
     <div
       role="dialog"
@@ -46,7 +66,7 @@ export function LessonCompleteModal() {
       aria-labelledby="lesson-complete-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
     >
-      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-xl">
+      <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-xl">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <h2 id="lesson-complete-title" className="text-lg font-bold text-foreground">
@@ -68,7 +88,7 @@ export function LessonCompleteModal() {
         </div>
 
         <div
-          className="mb-5 flex flex-col items-center rounded-xl border border-border/80 bg-muted/40 py-5"
+          className="mb-4 flex flex-col items-center rounded-xl border border-border/80 bg-muted/40 py-4"
           aria-label={`${completion.stars_earned} of 5 ${t.jungle.starsLabel}`}
         >
           <div className="flex items-center gap-2">
@@ -96,7 +116,8 @@ export function LessonCompleteModal() {
                 {t.jungle.passedBadge}
               </span>
             ) : (
-              <span className="rounded-full bg-amber-500/15 px-3 py-1 text-center text-amber-800 dark:text-amber-200">
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-3 py-1 text-center text-amber-800 dark:text-amber-200">
+                <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
                 {t.jungle.needThreeStars}
               </span>
             )}
@@ -110,32 +131,67 @@ export function LessonCompleteModal() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 text-sm">
-          <div className="rounded-xl border border-border bg-background/70 px-3.5 py-3">
-            <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+        {/* Exact failure reason chips */}
+        {failedReasons.length > 0 && (
+          <div className="mb-4 flex flex-wrap gap-2">
+            {failedReasons.map((reason, idx) => (
+              <span
+                key={`${reason.code}-${idx}`}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-700 dark:text-rose-300"
+              >
+                <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                {uiLang === "hi" ? reason.label_hi : reason.label_en}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2.5 text-sm sm:grid-cols-4">
+          <div className="rounded-xl border border-border bg-background/70 px-3 py-2.5">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
               {t.metrics.netWpm}
             </div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="font-mono text-2xl font-bold tabular-nums text-primary">
-                {Math.round(completion.net_wpm ?? 0)}
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {t.jungle.targetLabel} {Math.round(completion.target_wpm ?? 0)}
-              </span>
+            <div className="mt-1 font-mono text-xl font-bold tabular-nums text-primary">
+              {Math.round(completion.net_wpm ?? 0)}
+            </div>
+            <div className="font-mono text-[10px] text-muted-foreground">
+              {t.jungle.targetLabel} {Math.round(reqWpm)}
             </div>
           </div>
 
-          <div className="rounded-xl border border-border bg-background/70 px-3.5 py-3">
-            <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              {t.metrics.accuracy}
+          <div className="rounded-xl border border-border bg-background/70 px-3 py-2.5">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              {t.metrics.realAccuracy}
             </div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="font-mono text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                {(completion.accuracy ?? 0).toFixed(1)}%
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {t.jungle.targetLabel} {Math.round(completion.min_accuracy ?? 0)}%
-              </span>
+            <div className="mt-1 font-mono text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {realAcc.toFixed(1)}%
+            </div>
+            <div className="font-mono text-[10px] text-muted-foreground">
+              {t.jungle.targetLabel} {Math.round(reqAcc)}%
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-background/70 px-3 py-2.5">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              {t.metrics.finalAccuracy}
+            </div>
+            <div className="mt-1 font-mono text-xl font-bold tabular-nums text-foreground">
+              {finalAcc.toFixed(1)}%
+            </div>
+            <div className="font-mono text-[10px] text-muted-foreground">
+              {t.metrics.errorRate} {errorRate.toFixed(1)}%
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-background/70 px-3 py-2.5">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              {t.metrics.consistency}
+            </div>
+            <div className="mt-1 font-mono text-xl font-bold tabular-nums text-foreground">
+              {Math.round(consistency)}%
+            </div>
+            <div className="font-mono text-[10px] text-muted-foreground">
+              4★ ≥ 80% · 5★ ≥ 88%
             </div>
           </div>
         </div>
@@ -147,6 +203,18 @@ export function LessonCompleteModal() {
           </Button>
 
           <div className="flex flex-wrap items-center gap-2">
+            {failedFocusKeys.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void startWeakKeyDrill(failedFocusKeys)}
+              >
+                <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
+                {t.jungle.retryFocusedDrill}
+              </Button>
+            )}
+
             <Button
               type="button"
               variant="secondary"

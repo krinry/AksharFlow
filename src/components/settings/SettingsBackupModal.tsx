@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Download, RotateCcw, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getDictionary } from "@/i18n/useTranslation";
+import type { LessonLength, ProgressionMode, StartingLevel } from "@/lib/bindings";
 import { useTypingStore } from "@/stores/useTypingStore";
 
 export function SettingsBackupModal() {
@@ -13,6 +14,7 @@ export function SettingsBackupModal() {
   const exportProgressBackup = useTypingStore((s) => s.exportProgressBackup);
   const importProgressBackup = useTypingStore((s) => s.importProgressBackup);
   const resetCurrentLayout = useTypingStore((s) => s.resetCurrentLayout);
+  const applyStartingLevel = useTypingStore((s) => s.applyStartingLevel);
 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -132,6 +134,62 @@ export function SettingsBackupModal() {
             onChange={(val) => void updateAdaptiveSettings({ sound_volume: val / 100 })}
           />
 
+          <div className="space-y-3 border-t border-border pt-4">
+            <OptionPills
+              label={t.settings.startingLevel}
+              value={(settings.starting_level ?? "beginner") as StartingLevel}
+              options={[
+                { id: "beginner", label: t.adaptive.startingLevels.beginner },
+                { id: "intermediate", label: t.adaptive.startingLevels.intermediate },
+                { id: "exam_speed", label: t.adaptive.startingLevels.exam_speed },
+              ]}
+              onChange={(level) => void applyStartingLevel(level as StartingLevel)}
+            />
+            <OptionPills
+              label={t.settings.lessonLength}
+              value={(settings.lesson_length ?? "standard") as LessonLength}
+              options={[
+                { id: "quick_revision", label: t.settings.lessonLengths.quick_revision },
+                { id: "standard", label: t.settings.lessonLengths.standard },
+                { id: "intensive", label: t.settings.lessonLengths.intensive },
+              ]}
+              onChange={(lesson_length) =>
+                void updateAdaptiveSettings({ lesson_length: lesson_length as LessonLength })
+              }
+            />
+            <OptionPills
+              label={t.settings.progressionMode}
+              value={(settings.progression_mode ?? "recommended") as ProgressionMode}
+              options={[
+                { id: "recommended", label: t.settings.progressionModes.recommended },
+                { id: "strict_mastery", label: t.settings.progressionModes.strict_mastery },
+              ]}
+              onChange={(progression_mode) =>
+                void updateAdaptiveSettings({
+                  progression_mode: progression_mode as ProgressionMode,
+                })
+              }
+            />
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-border/80 bg-background/60 px-3 py-2.5 cursor-pointer">
+              <div>
+                <div className="text-xs font-semibold text-foreground">
+                  {t.settings.crossModeLearning}
+                </div>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {t.settings.crossModeLearningHint}
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.cross_mode_learning ?? true}
+                onChange={(e) =>
+                  void updateAdaptiveSettings({ cross_mode_learning: e.target.checked })
+                }
+                className="mt-0.5 h-4 w-4 accent-amber-500 cursor-pointer"
+              />
+            </label>
+          </div>
+
           <div className="border-t border-border pt-4">
             <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t.settings.backupTitle}
@@ -216,5 +274,42 @@ function SliderField({
         className="w-full accent-amber-500 cursor-pointer"
       />
     </label>
+  );
+}
+
+function OptionPills({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { id: string; label: string }[];
+  onChange: (id: string) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="text-xs font-medium text-foreground">{label}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((opt) => {
+          const active = value === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onChange(opt.id)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                active
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }

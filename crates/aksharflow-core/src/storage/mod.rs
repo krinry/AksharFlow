@@ -7,11 +7,16 @@ use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::curriculum::LessonProgressRecord;
+use crate::adaptive::{AdaptiveSubMode, BigramStatRecord, StartingLevel};
+use crate::curriculum::{LessonLength, LessonProgressRecord, ProgressionMode};
 use crate::error::AksharError;
 use crate::keymap::LayoutKind;
 
 pub const BACKUP_SCHEMA_VERSION: u32 = 1;
+
+const fn default_true() -> bool {
+    true
+}
 
 /// Persisted application & adaptive learning preferences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +31,16 @@ pub struct AppSettings {
     pub target_accuracy: f64,
     pub unlock_threshold: f64,
     pub zen_mode: bool,
+    #[serde(default)]
+    pub adaptive_sub_mode: AdaptiveSubMode,
+    #[serde(default)]
+    pub starting_level: StartingLevel,
+    #[serde(default)]
+    pub lesson_length: LessonLength,
+    #[serde(default)]
+    pub progression_mode: ProgressionMode,
+    #[serde(default = "default_true")]
+    pub cross_mode_learning: bool,
     pub updated_at: String,
 }
 
@@ -41,6 +56,11 @@ impl Default for AppSettings {
             target_accuracy: 95.0,
             unlock_threshold: 85.0,
             zen_mode: false,
+            adaptive_sub_mode: AdaptiveSubMode::FlowWords,
+            starting_level: StartingLevel::Beginner,
+            lesson_length: LessonLength::Standard,
+            progression_mode: ProgressionMode::Recommended,
+            cross_mode_learning: true,
             updated_at: Utc::now().to_rfc3339(),
         }
     }
@@ -60,6 +80,12 @@ pub struct KeyStatRecord {
     pub hits: u32,
     pub misses: u32,
     pub ema_latency_ms: f64,
+    /// Rolling EMA error rate (0..1) so early mistakes don't haunt a key forever.
+    #[serde(default)]
+    pub rolling_error_rate: f64,
+    /// Count of recent rolling attempts tracked for `rolling_error_rate`.
+    #[serde(default)]
+    pub recent_attempts: u32,
     pub confidence_score: f64,
     pub weakness_weight: f64,
     pub last_practiced_at: Option<String>,
@@ -108,6 +134,8 @@ pub struct BackupBundleV1 {
     pub custom_passages: Vec<CustomPassage>,
     #[serde(default)]
     pub lesson_progress: Vec<LessonProgressRecord>,
+    #[serde(default)]
+    pub bigram_stats: Vec<BigramStatRecord>,
 }
 
 /// Storage backend abstraction enabling embedded SQLite on desktop and in-memory / browser
@@ -119,6 +147,10 @@ pub trait StorageBackend: std::fmt::Debug + Send {
     fn load_all_key_stats(&self) -> Result<Vec<KeyStatRecord>, AksharError>;
     fn upsert_key_stats(&mut self, records: &[KeyStatRecord]) -> Result<(), AksharError>;
     fn delete_key_stats_for_layout(&mut self, layout: LayoutKind) -> Result<(), AksharError>;
+    fn load_bigram_stats(&self, layout: LayoutKind) -> Result<Vec<BigramStatRecord>, AksharError>;
+    fn load_all_bigram_stats(&self) -> Result<Vec<BigramStatRecord>, AksharError>;
+    fn upsert_bigram_stats(&mut self, records: &[BigramStatRecord]) -> Result<(), AksharError>;
+    fn delete_bigram_stats_for_layout(&mut self, layout: LayoutKind) -> Result<(), AksharError>;
     fn record_typing_session(&mut self, session: &SessionRecord) -> Result<(), AksharError>;
     fn list_typing_sessions(
         &self,
@@ -144,6 +176,7 @@ pub trait StorageBackend: std::fmt::Debug + Send {
 pub struct MemoryStorage {
     settings: AppSettings,
     key_stats: HashMap<(LayoutKind, String), KeyStatRecord>,
+    bigram_stats: HashMap<(LayoutKind, String), BigramStatRecord>,
     typing_sessions: Vec<SessionRecord>,
     custom_passages: Vec<CustomPassage>,
     lesson_progress: HashMap<(LayoutKind, String), LessonProgressRecord>,
@@ -160,6 +193,7 @@ impl MemoryStorage {
         Self {
             settings: AppSettings::default(),
             key_stats: HashMap::new(),
+            bigram_stats: HashMap::new(),
             typing_sessions: Vec::new(),
             custom_passages: Vec::new(),
             lesson_progress: HashMap::new(),
@@ -212,6 +246,7 @@ impl StorageBackend for MemoryStorage {
             let mut normalized = r.clone();
             normalized.confidence_score = normalized.confidence_score.clamp(0.0, 100.0);
             normalized.weakness_weight = normalized.weakness_weight.clamp(0.0, 1.0);
+            normalized.rolling_error_rate = normalized.rolling_error_rate.clamp(0.0, 1.0);
             self.key_stats
                 .insert((normalized.layout, normalized.key_id.clone()), normalized);
         }
@@ -220,6 +255,43 @@ impl StorageBackend for MemoryStorage {
 
     fn delete_key_stats_for_layout(&mut self, layout: LayoutKind) -> Result<(), AksharError> {
         self.key_stats.retain(|(l, _), _| *l != layout);
+        Ok(())
+    }
+
+    fn load_bigram_stats(&self, layout: LayoutKind) -> Result<Vec<BigramStatRecord>, AksharError> {
+        let mut out: Vec<BigramStatRecord> = self
+            .bigram_stats
+            .values()
+            .filter(|r| r.layout == layout)
+            .cloned()
+            .collect();
+        out.sort_by(|a, b| b.weakness_weight.total_cmp(&a.weakness_weight));
+        Ok(out)
+    }
+
+    fn load_all_bigram_stats(&self) -> Result<Vec<BigramStatRecord>, AksharError> {
+        let mut out: Vec<BigramStatRecord> = self.bigram_stats.values().cloned().collect();
+        out.sort_by(|a, b| {
+            a.layout
+                .to_string()
+                .cmp(&b.layout.to_string())
+                .then(a.pair.cmp(&b.pair))
+        });
+        Ok(out)
+    }
+
+    fn upsert_bigram_stats(&mut self, records: &[BigramStatRecord]) -> Result<(), AksharError> {
+        for r in records {
+            let mut n = r.clone();
+            n.ema_error_rate = n.ema_error_rate.clamp(0.0, 1.0);
+            n.weakness_weight = n.weakness_weight.clamp(0.0, 1.0);
+            self.bigram_stats.insert((n.layout, n.pair.clone()), n);
+        }
+        Ok(())
+    }
+
+    fn delete_bigram_stats_for_layout(&mut self, layout: LayoutKind) -> Result<(), AksharError> {
+        self.bigram_stats.retain(|(l, _), _| *l != layout);
         Ok(())
     }
 
@@ -313,6 +385,7 @@ impl StorageBackend for MemoryStorage {
             typing_sessions: self.list_typing_sessions(None, 500)?,
             custom_passages: self.list_custom_passages()?,
             lesson_progress: self.load_all_lesson_progress()?,
+            bigram_stats: self.load_all_bigram_stats()?,
         })
     }
 
@@ -322,10 +395,12 @@ impl StorageBackend for MemoryStorage {
 
         if replace {
             self.key_stats.clear();
+            self.bigram_stats.clear();
             self.typing_sessions.clear();
             self.custom_passages.clear();
             self.lesson_progress.clear();
             self.upsert_key_stats(&bundle.key_stats)?;
+            self.upsert_bigram_stats(&bundle.bigram_stats)?;
             for sess in &bundle.typing_sessions {
                 self.typing_sessions.push(sess.clone());
             }
@@ -353,6 +428,16 @@ impl StorageBackend for MemoryStorage {
                     } else {
                         old.ema_latency_ms
                     },
+                    rolling_error_rate: if use_new {
+                        rec.rolling_error_rate
+                    } else {
+                        old.rolling_error_rate
+                    },
+                    recent_attempts: if use_new {
+                        rec.recent_attempts
+                    } else {
+                        old.recent_attempts
+                    },
                     confidence_score: if use_new {
                         rec.confidence_score
                     } else {
@@ -369,6 +454,20 @@ impl StorageBackend for MemoryStorage {
                 rec.clone()
             };
             self.upsert_key_stats(&[merged])?;
+        }
+
+        for br in &bundle.bigram_stats {
+            let key = (br.layout, br.pair.clone());
+            let merged = if let Some(old) = self.bigram_stats.get(&key) {
+                if (br.hits + br.misses) > (old.hits + old.misses) {
+                    br.clone()
+                } else {
+                    old.clone()
+                }
+            } else {
+                br.clone()
+            };
+            self.upsert_bigram_stats(&[merged])?;
         }
 
         for sess in &bundle.typing_sessions {
@@ -432,6 +531,22 @@ impl StorageBackend for SqliteStorage {
 
     fn delete_key_stats_for_layout(&mut self, layout: LayoutKind) -> Result<(), AksharError> {
         Self::delete_key_stats_for_layout(self, layout)
+    }
+
+    fn load_bigram_stats(&self, layout: LayoutKind) -> Result<Vec<BigramStatRecord>, AksharError> {
+        Self::load_bigram_stats(self, layout)
+    }
+
+    fn load_all_bigram_stats(&self) -> Result<Vec<BigramStatRecord>, AksharError> {
+        Self::load_all_bigram_stats(self)
+    }
+
+    fn upsert_bigram_stats(&mut self, records: &[BigramStatRecord]) -> Result<(), AksharError> {
+        Self::upsert_bigram_stats(self, records)
+    }
+
+    fn delete_bigram_stats_for_layout(&mut self, layout: LayoutKind) -> Result<(), AksharError> {
+        Self::delete_bigram_stats_for_layout(self, layout)
     }
 
     fn record_typing_session(&mut self, session: &SessionRecord) -> Result<(), AksharError> {
@@ -514,6 +629,18 @@ impl SqliteStorage {
         Ok(())
     }
 
+    fn ensure_column(&self, table: &str, col: &str, def: &str) -> Result<(), AksharError> {
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let exists = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .any(|name| name.as_deref() == Ok(col));
+        if !exists {
+            self.conn
+                .execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"), [])?;
+        }
+        Ok(())
+    }
+
     fn migrate(&self) -> Result<(), AksharError> {
         self.conn.execute_batch(
             "
@@ -528,6 +655,11 @@ impl SqliteStorage {
                 target_accuracy REAL NOT NULL,
                 unlock_threshold REAL NOT NULL,
                 zen_mode INTEGER NOT NULL,
+                adaptive_sub_mode TEXT NOT NULL DEFAULT 'flow_words',
+                starting_level TEXT NOT NULL DEFAULT 'beginner',
+                lesson_length TEXT NOT NULL DEFAULT 'standard',
+                progression_mode TEXT NOT NULL DEFAULT 'recommended',
+                cross_mode_learning INTEGER NOT NULL DEFAULT 1,
                 updated_at TEXT NOT NULL
             );
 
@@ -542,6 +674,8 @@ impl SqliteStorage {
                 hits INTEGER NOT NULL DEFAULT 0,
                 misses INTEGER NOT NULL DEFAULT 0,
                 ema_latency_ms REAL NOT NULL DEFAULT 0.0,
+                rolling_error_rate REAL NOT NULL DEFAULT 0.0,
+                recent_attempts INTEGER NOT NULL DEFAULT 0,
                 confidence_score REAL NOT NULL DEFAULT 0.0,
                 weakness_weight REAL NOT NULL DEFAULT 1.0,
                 last_practiced_at TEXT,
@@ -552,6 +686,19 @@ impl SqliteStorage {
 
             CREATE INDEX IF NOT EXISTS idx_key_stats_layout_order
                 ON key_stats (layout, unlock_order);
+
+            CREATE TABLE IF NOT EXISTS bigram_stats (
+                layout TEXT NOT NULL,
+                pair TEXT NOT NULL,
+                hits INTEGER NOT NULL DEFAULT 0,
+                misses INTEGER NOT NULL DEFAULT 0,
+                ema_error_rate REAL NOT NULL DEFAULT 0.0,
+                ema_latency_ms REAL NOT NULL DEFAULT 0.0,
+                weakness_weight REAL NOT NULL DEFAULT 0.5,
+                last_practiced_at TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (layout, pair)
+            );
 
             CREATE TABLE IF NOT EXISTS typing_sessions (
                 id TEXT PRIMARY KEY,
@@ -597,6 +744,15 @@ impl SqliteStorage {
                 ON lesson_progress (layout, completed);
             ",
         )?;
+
+        // Safe migrations for existing pre-v2 SQLite databases.
+        self.ensure_column("app_settings", "adaptive_sub_mode", "TEXT NOT NULL DEFAULT 'flow_words'")?;
+        self.ensure_column("app_settings", "starting_level", "TEXT NOT NULL DEFAULT 'beginner'")?;
+        self.ensure_column("app_settings", "lesson_length", "TEXT NOT NULL DEFAULT 'standard'")?;
+        self.ensure_column("app_settings", "progression_mode", "TEXT NOT NULL DEFAULT 'recommended'")?;
+        self.ensure_column("app_settings", "cross_mode_learning", "INTEGER NOT NULL DEFAULT 1")?;
+        self.ensure_column("key_stats", "rolling_error_rate", "REAL NOT NULL DEFAULT 0.0")?;
+        self.ensure_column("key_stats", "recent_attempts", "INTEGER NOT NULL DEFAULT 0")?;
         Ok(())
     }
 
@@ -605,11 +761,17 @@ impl SqliteStorage {
             .conn
             .query_row(
                 "SELECT ui_lang, theme, sound_profile, sound_volume, active_layout,
-                        target_wpm, target_accuracy, unlock_threshold, zen_mode, updated_at
+                        target_wpm, target_accuracy, unlock_threshold, zen_mode,
+                        adaptive_sub_mode, starting_level, lesson_length,
+                        progression_mode, cross_mode_learning, updated_at
                  FROM app_settings WHERE id = 1",
                 [],
                 |row| {
                     let layout_str: String = row.get(4)?;
+                    let sub_str: String = row.get(9)?;
+                    let start_str: String = row.get(10)?;
+                    let len_str: String = row.get(11)?;
+                    let prog_str: String = row.get(12)?;
                     Ok(AppSettings {
                         ui_lang: row.get(0)?,
                         theme: row.get(1)?,
@@ -620,7 +782,12 @@ impl SqliteStorage {
                         target_accuracy: row.get(6)?,
                         unlock_threshold: row.get(7)?,
                         zen_mode: row.get::<_, i64>(8)? != 0,
-                        updated_at: row.get(9)?,
+                        adaptive_sub_mode: parse_adaptive_sub_mode(&sub_str),
+                        starting_level: parse_starting_level(&start_str),
+                        lesson_length: parse_lesson_length(&len_str),
+                        progression_mode: parse_progression_mode(&prog_str),
+                        cross_mode_learning: row.get::<_, i64>(13)? != 0,
+                        updated_at: row.get(14)?,
                     })
                 },
             )
@@ -640,8 +807,10 @@ impl SqliteStorage {
         self.conn.execute(
             "INSERT INTO app_settings (
                 id, ui_lang, theme, sound_profile, sound_volume, active_layout,
-                target_wpm, target_accuracy, unlock_threshold, zen_mode, updated_at
-             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                target_wpm, target_accuracy, unlock_threshold, zen_mode,
+                adaptive_sub_mode, starting_level, lesson_length,
+                progression_mode, cross_mode_learning, updated_at
+             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT(id) DO UPDATE SET
                 ui_lang = excluded.ui_lang,
                 theme = excluded.theme,
@@ -652,6 +821,11 @@ impl SqliteStorage {
                 target_accuracy = excluded.target_accuracy,
                 unlock_threshold = excluded.unlock_threshold,
                 zen_mode = excluded.zen_mode,
+                adaptive_sub_mode = excluded.adaptive_sub_mode,
+                starting_level = excluded.starting_level,
+                lesson_length = excluded.lesson_length,
+                progression_mode = excluded.progression_mode,
+                cross_mode_learning = excluded.cross_mode_learning,
                 updated_at = excluded.updated_at",
             params![
                 normalized.ui_lang,
@@ -663,6 +837,11 @@ impl SqliteStorage {
                 normalized.target_accuracy,
                 normalized.unlock_threshold,
                 if normalized.zen_mode { 1 } else { 0 },
+                adaptive_sub_mode_str(normalized.adaptive_sub_mode),
+                starting_level_str(normalized.starting_level),
+                lesson_length_str(normalized.lesson_length),
+                progression_mode_str(normalized.progression_mode),
+                if normalized.cross_mode_learning { 1 } else { 0 },
                 normalized.updated_at,
             ],
         )?;
@@ -673,6 +852,7 @@ impl SqliteStorage {
         let mut stmt = self.conn.prepare(
             "SELECT layout, key_id, physical_code, requires_shift, requires_alt_gr,
                     unlock_order, unlocked, hits, misses, ema_latency_ms,
+                    rolling_error_rate, recent_attempts,
                     confidence_score, weakness_weight, last_practiced_at, updated_at
              FROM key_stats
              WHERE layout = ?1
@@ -690,6 +870,7 @@ impl SqliteStorage {
         let mut stmt = self.conn.prepare(
             "SELECT layout, key_id, physical_code, requires_shift, requires_alt_gr,
                     unlock_order, unlocked, hits, misses, ema_latency_ms,
+                    rolling_error_rate, recent_attempts,
                     confidence_score, weakness_weight, last_practiced_at, updated_at
              FROM key_stats
              ORDER BY layout ASC, unlock_order ASC",
@@ -712,6 +893,52 @@ impl SqliteStorage {
     pub fn delete_key_stats_for_layout(&self, layout: LayoutKind) -> Result<(), AksharError> {
         self.conn.execute(
             "DELETE FROM key_stats WHERE layout = ?1",
+            [layout.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_bigram_stats(&self, layout: LayoutKind) -> Result<Vec<BigramStatRecord>, AksharError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT layout, pair, hits, misses, ema_error_rate, ema_latency_ms,
+                    weakness_weight, last_practiced_at, updated_at
+             FROM bigram_stats
+             WHERE layout = ?1
+             ORDER BY weakness_weight DESC",
+        )?;
+        let rows = stmt.query_map([layout.to_string()], map_bigram_stat_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn load_all_bigram_stats(&self) -> Result<Vec<BigramStatRecord>, AksharError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT layout, pair, hits, misses, ema_error_rate, ema_latency_ms,
+                    weakness_weight, last_practiced_at, updated_at
+             FROM bigram_stats
+             ORDER BY layout ASC, pair ASC",
+        )?;
+        let rows = stmt.query_map([], map_bigram_stat_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_bigram_stats(&mut self, records: &[BigramStatRecord]) -> Result<(), AksharError> {
+        let tx = self.conn.transaction()?;
+        upsert_bigram_stats_tx(&tx, records)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_bigram_stats_for_layout(&self, layout: LayoutKind) -> Result<(), AksharError> {
+        self.conn.execute(
+            "DELETE FROM bigram_stats WHERE layout = ?1",
             [layout.to_string()],
         )?;
         Ok(())
@@ -875,7 +1102,7 @@ impl SqliteStorage {
         Ok(())
     }
 
-    /// Exports all user settings, per-key stats, session history, custom passages, and lesson progress.
+    /// Exports all user settings, per-key stats, bigrams, session history, custom passages, and lesson progress.
     pub fn export_backup(&self) -> Result<BackupBundleV1, AksharError> {
         Ok(BackupBundleV1 {
             schema_version: BACKUP_SCHEMA_VERSION,
@@ -886,6 +1113,7 @@ impl SqliteStorage {
             typing_sessions: self.list_typing_sessions(None, 500)?,
             custom_passages: self.list_custom_passages()?,
             lesson_progress: self.load_all_lesson_progress()?,
+            bigram_stats: self.load_all_bigram_stats()?,
         })
     }
 
@@ -921,6 +1149,7 @@ impl SqliteStorage {
         let tx = self.conn.transaction()?;
         if replace {
             tx.execute("DELETE FROM key_stats", [])?;
+            tx.execute("DELETE FROM bigram_stats", [])?;
             tx.execute("DELETE FROM typing_sessions", [])?;
             tx.execute("DELETE FROM custom_passages", [])?;
             tx.execute("DELETE FROM lesson_progress", [])?;
@@ -929,8 +1158,10 @@ impl SqliteStorage {
         tx.execute(
             "INSERT INTO app_settings (
                 id, ui_lang, theme, sound_profile, sound_volume, active_layout,
-                target_wpm, target_accuracy, unlock_threshold, zen_mode, updated_at
-             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                target_wpm, target_accuracy, unlock_threshold, zen_mode,
+                adaptive_sub_mode, starting_level, lesson_length,
+                progression_mode, cross_mode_learning, updated_at
+             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT(id) DO UPDATE SET
                 ui_lang = excluded.ui_lang,
                 theme = excluded.theme,
@@ -941,6 +1172,11 @@ impl SqliteStorage {
                 target_accuracy = excluded.target_accuracy,
                 unlock_threshold = excluded.unlock_threshold,
                 zen_mode = excluded.zen_mode,
+                adaptive_sub_mode = excluded.adaptive_sub_mode,
+                starting_level = excluded.starting_level,
+                lesson_length = excluded.lesson_length,
+                progression_mode = excluded.progression_mode,
+                cross_mode_learning = excluded.cross_mode_learning,
                 updated_at = excluded.updated_at",
             params![
                 settings.ui_lang,
@@ -952,17 +1188,24 @@ impl SqliteStorage {
                 settings.target_accuracy,
                 settings.unlock_threshold,
                 if settings.zen_mode { 1 } else { 0 },
+                adaptive_sub_mode_str(settings.adaptive_sub_mode),
+                starting_level_str(settings.starting_level),
+                lesson_length_str(settings.lesson_length),
+                progression_mode_str(settings.progression_mode),
+                if settings.cross_mode_learning { 1 } else { 0 },
                 settings.updated_at,
             ],
         )?;
 
         if replace {
             upsert_key_stats_tx(&tx, &bundle.key_stats)?;
+            upsert_bigram_stats_tx(&tx, &bundle.bigram_stats)?;
         } else {
             for rec in &bundle.key_stats {
-                let existing: Option<(bool, u32, u32, f64, f64, f64)> = tx
+                let existing: Option<(bool, u32, u32, f64, f64, u32, f64, f64)> = tx
                     .query_row(
-                        "SELECT unlocked, hits, misses, ema_latency_ms, confidence_score, weakness_weight
+                        "SELECT unlocked, hits, misses, ema_latency_ms, rolling_error_rate,
+                                recent_attempts, confidence_score, weakness_weight
                          FROM key_stats WHERE layout = ?1 AND key_id = ?2",
                         params![rec.layout.to_string(), rec.key_id],
                         |row| {
@@ -973,20 +1216,22 @@ impl SqliteStorage {
                                 row.get(3)?,
                                 row.get(4)?,
                                 row.get(5)?,
+                                row.get(6)?,
+                                row.get(7)?,
                             ))
                         },
                     )
                     .optional()?;
 
-                let merged = if let Some((old_unlocked, old_hits, old_misses, old_lat, old_conf, old_weak)) = existing {
-                    let old_total = old_hits + old_misses;
-                    let new_total = rec.hits + rec.misses;
-                    let use_new = new_total > old_total;
+                let merged = if let Some((old_unlocked, old_hits, old_misses, old_lat, old_rer, old_ra, old_conf, old_weak)) = existing {
+                    let use_new = (rec.hits + rec.misses) > (old_hits + old_misses);
                     KeyStatRecord {
                         unlocked: old_unlocked || rec.unlocked,
                         hits: old_hits.max(rec.hits),
                         misses: if use_new { rec.misses } else { old_misses },
                         ema_latency_ms: if use_new { rec.ema_latency_ms } else { old_lat },
+                        rolling_error_rate: if use_new { rec.rolling_error_rate } else { old_rer },
+                        recent_attempts: if use_new { rec.recent_attempts } else { old_ra },
                         confidence_score: if use_new { rec.confidence_score } else { old_conf },
                         weakness_weight: if use_new { rec.weakness_weight } else { old_weak },
                         ..rec.clone()
@@ -996,6 +1241,7 @@ impl SqliteStorage {
                 };
                 upsert_key_stats_tx(&tx, &[merged])?;
             }
+            upsert_bigram_stats_tx(&tx, &bundle.bigram_stats)?;
         }
 
         for sess in &bundle.typing_sessions {
@@ -1113,6 +1359,41 @@ fn upsert_lesson_progress_tx(
 }
 
 #[cfg(feature = "sqlite")]
+fn upsert_bigram_stats_tx(
+    tx: &rusqlite::Transaction<'_>,
+    records: &[BigramStatRecord],
+) -> Result<(), AksharError> {
+    let mut stmt = tx.prepare(
+        "INSERT INTO bigram_stats (
+            layout, pair, hits, misses, ema_error_rate, ema_latency_ms,
+            weakness_weight, last_practiced_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(layout, pair) DO UPDATE SET
+            hits = excluded.hits,
+            misses = excluded.misses,
+            ema_error_rate = excluded.ema_error_rate,
+            ema_latency_ms = excluded.ema_latency_ms,
+            weakness_weight = excluded.weakness_weight,
+            last_practiced_at = excluded.last_practiced_at,
+            updated_at = excluded.updated_at",
+    )?;
+    for r in records {
+        stmt.execute(params![
+            r.layout.to_string(),
+            r.pair,
+            r.hits,
+            r.misses,
+            r.ema_error_rate.clamp(0.0, 1.0),
+            r.ema_latency_ms,
+            r.weakness_weight.clamp(0.0, 1.0),
+            r.last_practiced_at,
+            r.updated_at,
+        ])?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "sqlite")]
 fn map_lesson_progress_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LessonProgressRecord> {
     let layout_str: String = row.get(0)?;
     Ok(LessonProgressRecord {
@@ -1128,6 +1409,22 @@ fn map_lesson_progress_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LessonPr
 }
 
 #[cfg(feature = "sqlite")]
+fn map_bigram_stat_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BigramStatRecord> {
+    let layout_str: String = row.get(0)?;
+    Ok(BigramStatRecord {
+        layout: parse_layout(&layout_str).unwrap_or(LayoutKind::EnQwerty),
+        pair: row.get(1)?,
+        hits: row.get(2)?,
+        misses: row.get(3)?,
+        ema_error_rate: row.get(4)?,
+        ema_latency_ms: row.get(5)?,
+        weakness_weight: row.get(6)?,
+        last_practiced_at: row.get(7)?,
+        updated_at: row.get(8)?,
+    })
+}
+
+#[cfg(feature = "sqlite")]
 fn upsert_key_stats_tx(
     tx: &rusqlite::Transaction<'_>,
     records: &[KeyStatRecord],
@@ -1136,8 +1433,9 @@ fn upsert_key_stats_tx(
         "INSERT INTO key_stats (
             layout, key_id, physical_code, requires_shift, requires_alt_gr,
             unlock_order, unlocked, hits, misses, ema_latency_ms,
+            rolling_error_rate, recent_attempts,
             confidence_score, weakness_weight, last_practiced_at, updated_at, sync_dirty
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1)
          ON CONFLICT(layout, key_id) DO UPDATE SET
             physical_code = excluded.physical_code,
             requires_shift = excluded.requires_shift,
@@ -1147,6 +1445,8 @@ fn upsert_key_stats_tx(
             hits = excluded.hits,
             misses = excluded.misses,
             ema_latency_ms = excluded.ema_latency_ms,
+            rolling_error_rate = excluded.rolling_error_rate,
+            recent_attempts = excluded.recent_attempts,
             confidence_score = excluded.confidence_score,
             weakness_weight = excluded.weakness_weight,
             last_practiced_at = excluded.last_practiced_at,
@@ -1165,6 +1465,8 @@ fn upsert_key_stats_tx(
             r.hits,
             r.misses,
             r.ema_latency_ms,
+            r.rolling_error_rate.clamp(0.0, 1.0),
+            r.recent_attempts,
             r.confidence_score.clamp(0.0, 100.0),
             r.weakness_weight.clamp(0.0, 1.0),
             r.last_practiced_at,
@@ -1188,10 +1490,12 @@ fn map_key_stat_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<KeyStatRecord> 
         hits: row.get(7)?,
         misses: row.get(8)?,
         ema_latency_ms: row.get(9)?,
-        confidence_score: row.get(10)?,
-        weakness_weight: row.get(11)?,
-        last_practiced_at: row.get(12)?,
-        updated_at: row.get(13)?,
+        rolling_error_rate: row.get(10)?,
+        recent_attempts: row.get(11)?,
+        confidence_score: row.get(12)?,
+        weakness_weight: row.get(13)?,
+        last_practiced_at: row.get(14)?,
+        updated_at: row.get(15)?,
     })
 }
 
@@ -1221,6 +1525,78 @@ fn parse_layout(s: &str) -> Option<LayoutKind> {
         "hi_inscript" => Some(LayoutKind::HiInscript),
         "hi_remington_gail" => Some(LayoutKind::HiRemingtonGail),
         _ => None,
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn adaptive_sub_mode_str(m: AdaptiveSubMode) -> &'static str {
+    match m {
+        AdaptiveSubMode::FlowWords => "flow_words",
+        AdaptiveSubMode::ReflexPseudo => "reflex_pseudo",
+        AdaptiveSubMode::BigramSniper => "bigram_sniper",
+        AdaptiveSubMode::ExamRhythm => "exam_rhythm",
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn parse_adaptive_sub_mode(s: &str) -> AdaptiveSubMode {
+    match s {
+        "reflex_pseudo" => AdaptiveSubMode::ReflexPseudo,
+        "bigram_sniper" => AdaptiveSubMode::BigramSniper,
+        "exam_rhythm" => AdaptiveSubMode::ExamRhythm,
+        _ => AdaptiveSubMode::FlowWords,
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn starting_level_str(l: StartingLevel) -> &'static str {
+    match l {
+        StartingLevel::Beginner => "beginner",
+        StartingLevel::Intermediate => "intermediate",
+        StartingLevel::ExamSpeed => "exam_speed",
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn parse_starting_level(s: &str) -> StartingLevel {
+    match s {
+        "intermediate" => StartingLevel::Intermediate,
+        "exam_speed" => StartingLevel::ExamSpeed,
+        _ => StartingLevel::Beginner,
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn lesson_length_str(l: LessonLength) -> &'static str {
+    match l {
+        LessonLength::QuickRevision => "quick_revision",
+        LessonLength::Intensive => "intensive",
+        LessonLength::Standard => "standard",
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn parse_lesson_length(s: &str) -> LessonLength {
+    match s {
+        "quick_revision" => LessonLength::QuickRevision,
+        "intensive" => LessonLength::Intensive,
+        _ => LessonLength::Standard,
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn progression_mode_str(m: ProgressionMode) -> &'static str {
+    match m {
+        ProgressionMode::StrictMastery => "strict_mastery",
+        ProgressionMode::Recommended => "recommended",
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn parse_progression_mode(s: &str) -> ProgressionMode {
+    match s {
+        "strict_mastery" => ProgressionMode::StrictMastery,
+        _ => ProgressionMode::Recommended,
     }
 }
 

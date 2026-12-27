@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use chrono::Utc;
@@ -6,14 +6,16 @@ use rand::rng;
 use serde::{Deserialize, Serialize};
 
 use crate::adaptive::{
-    UnlockedKeyEvent, generate_adaptive_line, generate_weak_drill_line, primary_key_id_for_target,
-    reachable_unlocked_keys, reconcile_key_stats, record_telemetry_and_check_unlock,
+    BigramStatRecord, StartingLevel, UnlockedKeyEvent, apply_starting_level,
+    generate_adaptive_line_v2, generate_weak_drill_line, primary_key_id_for_target,
+    reachable_unlocked_keys, reconcile_key_stats, record_bigram_telemetry,
+    record_key_telemetry_only, record_telemetry_and_check_unlock,
 };
 use crate::corpus::{Corpus, ExamPassage};
 use crate::curriculum::{
     JungleRoadmapSnapshot, LessonCompletionResult, LessonDefinition, LessonKind,
-    LessonProgressRecord, build_roadmap_snapshot, calculate_lesson_stars, generate_lesson_by_id,
-    next_lesson_id_after,
+    LessonProgressRecord, LessonStageMarker, build_roadmap_snapshot, evaluate_lesson_gate,
+    generate_lesson_by_id_with_length, next_lesson_id_after,
 };
 use crate::error::AksharError;
 use crate::grapheme::{GraphemeMatch, GraphemeStatus, GraphemeUpdate, evaluate_grapheme, split_graphemes};
@@ -94,6 +96,8 @@ pub struct ActiveLessonMeta {
     pub focus_keys: Vec<String>,
     pub target_wpm: f64,
     pub min_accuracy: f64,
+    #[serde(default)]
+    pub stage_markers: Vec<LessonStageMarker>,
 }
 
 /// Initial state snapshot sent once when starting or restarting a session.
@@ -140,6 +144,8 @@ pub struct AnalyticsSnapshot {
     pub jungle_max_stars: u32,
     pub jungle_completed_lessons: u32,
     pub jungle_total_lessons: u32,
+    #[serde(default)]
+    pub top_weak_bigrams: Vec<BigramStatRecord>,
 }
 
 /// Summary returned after exporting a `.json` backup file.
@@ -204,7 +210,10 @@ pub struct SessionEngine {
     storage: Box<dyn StorageBackend>,
     settings: AppSettings,
     key_stats: Vec<KeyStatRecord>,
+    bigram_stats: Vec<BigramStatRecord>,
     reachable_keys: HashSet<String>,
+    last_telemetry_key: Option<String>,
+    lesson_focus_stats: HashMap<String, (u32, u32)>,
     session_id: String,
     layout: LayoutKind,
     mode: PracticeMode,
@@ -268,6 +277,7 @@ impl SessionEngine {
         let persisted_stats = storage.load_key_stats(layout)?;
         let key_stats = reconcile_key_stats(layout, persisted_stats);
         storage.upsert_key_stats(&key_stats)?;
+        let bigram_stats = storage.load_bigram_stats(layout)?;
         let reachable_keys = reachable_unlocked_keys(layout, &key_stats, &corpus);
 
         Ok(Self {
@@ -275,7 +285,10 @@ impl SessionEngine {
             storage,
             settings,
             key_stats,
+            bigram_stats,
             reachable_keys,
+            last_telemetry_key: None,
+            lesson_focus_stats: HashMap::new(),
             session_id: String::new(),
             layout,
             mode: PracticeMode::Adaptive,
@@ -406,8 +419,13 @@ impl SessionEngine {
         layout: LayoutKind,
         lesson_id: &str,
     ) -> Result<SessionSnapshot, AksharError> {
-        let def = generate_lesson_by_id(layout, lesson_id, &self.corpus)
-            .ok_or_else(|| AksharError::EmptyCorpus(format!("{layout}:{lesson_id}")))?;
+        let def = generate_lesson_by_id_with_length(
+            layout,
+            lesson_id,
+            &self.corpus,
+            self.settings.lesson_length,
+        )
+        .ok_or_else(|| AksharError::EmptyCorpus(format!("{layout}:{lesson_id}")))?;
         let mode = if def.kind == LessonKind::MiniGame {
             PracticeMode::MiniGame
         } else {
@@ -415,13 +433,15 @@ impl SessionEngine {
         };
         let words = def.words.clone();
         self.active_lesson = Some(def);
+        self.lesson_focus_stats.clear();
         self.reset_game_target();
         self.reset_session_shell(layout, mode, true, None, words.len())?;
         self.load_next_line_words(Some(words))?;
         Ok(self.build_snapshot())
     }
 
-    /// Grades an active Jungle lesson or Mini-Game, persists 0-to-5 star progress, and unlocks the next node on >= 3 stars.
+    /// Grades an active Jungle lesson or Mini-Game against strict per-kind gates, persists 0-to-5 star progress,
+    /// and returns exact pass/fail details and focus-key gaps.
     pub fn complete_jungle_lesson(
         &mut self,
         override_wpm: Option<f64>,
@@ -437,13 +457,33 @@ impl SessionEngine {
 
         let snap = self.metrics.snapshot(None);
         let net_wpm = override_wpm.unwrap_or(snap.net_wpm);
-        let accuracy = override_accuracy.unwrap_or(snap.accuracy);
+        let real_accuracy = override_accuracy.unwrap_or(snap.real_accuracy);
+        let final_accuracy = override_accuracy.map_or(snap.final_accuracy, |a| a.clamp(0.0, 100.0));
+        let consistency = snap.consistency;
         let errors = override_errors.unwrap_or(snap.errors);
         let keystrokes = override_keystrokes.unwrap_or(snap.keystrokes);
+        let error_rate = if override_errors.is_some() || override_keystrokes.is_some() {
+            if keystrokes == 0 {
+                0.0
+            } else {
+                ((errors as f64 / keystrokes as f64) * 100.0).clamp(0.0, 100.0)
+            }
+        } else {
+            snap.error_rate
+        };
 
-        let stars_earned =
-            calculate_lesson_stars(net_wpm, accuracy, def.target_wpm, def.min_accuracy);
-        let passed = stars_earned >= 3;
+        let gate = evaluate_lesson_gate(
+            def.kind,
+            net_wpm,
+            real_accuracy,
+            consistency,
+            error_rate,
+            def.target_wpm,
+            def.min_accuracy,
+            &self.lesson_focus_stats,
+        );
+        let stars_earned = gate.stars_earned;
+        let passed = gate.passed;
 
         let existing = self
             .storage
@@ -459,17 +499,25 @@ impl SessionEngine {
             lesson_id: def.id.clone(),
             stars: best_stars,
             best_wpm: existing.as_ref().map_or(net_wpm, |r| r.best_wpm.max(net_wpm)),
-            best_accuracy: existing.as_ref().map_or(accuracy, |r| r.best_accuracy.max(accuracy)),
+            best_accuracy: existing.as_ref().map_or(real_accuracy, |r| r.best_accuracy.max(real_accuracy)),
             completed: existing.as_ref().is_some_and(|r| r.completed) || passed,
             attempts: existing.as_ref().map_or(1, |r| r.attempts + 1),
             updated_at: Utc::now().to_rfc3339(),
         };
         self.storage.upsert_lesson_progress(&updated)?;
 
+        if self.settings.cross_mode_learning {
+            self.storage.upsert_key_stats(&self.key_stats)?;
+            self.storage.upsert_bigram_stats(&self.bigram_stats)?;
+        }
+
         if keystrokes > 0 {
             let mut rec_snap = snap;
             rec_snap.net_wpm = net_wpm;
-            rec_snap.accuracy = accuracy;
+            rec_snap.accuracy = real_accuracy;
+            rec_snap.real_accuracy = real_accuracy;
+            rec_snap.final_accuracy = final_accuracy;
+            rec_snap.error_rate = error_rate;
             rec_snap.errors = errors;
             rec_snap.keystrokes = keystrokes;
             self.persist_session_record(&rec_snap, "jungle")?;
@@ -487,9 +535,18 @@ impl SessionEngine {
             is_new_best,
             passed,
             net_wpm,
-            accuracy,
+            accuracy: real_accuracy,
+            real_accuracy,
+            final_accuracy,
+            consistency,
+            error_rate,
             target_wpm: def.target_wpm,
             min_accuracy: def.min_accuracy,
+            required_accuracy: gate.required_accuracy,
+            required_wpm: gate.required_wpm,
+            max_error_rate: gate.max_error_rate,
+            failed_reasons: gate.failed_reasons,
+            failed_focus_keys: gate.failed_focus_keys,
             next_lesson_id,
             next_lesson_unlocked,
         })
@@ -720,13 +777,36 @@ impl SessionEngine {
         self.session_id = format!("af-{}", Utc::now().timestamp_millis());
         self.metrics.reset();
         self.last_key_ts_ms = None;
+        self.last_telemetry_key = None;
         self.active = true;
 
         let persisted = self.storage.load_key_stats(layout)?;
         self.key_stats = reconcile_key_stats(layout, persisted);
+        apply_starting_level(&mut self.key_stats, self.settings.starting_level);
         self.storage.upsert_key_stats(&self.key_stats)?;
+        self.bigram_stats = self.storage.load_bigram_stats(layout)?;
         self.reachable_keys = reachable_unlocked_keys(layout, &self.key_stats, &self.corpus);
         Ok(())
+    }
+
+    /// Changes the starting skill level (`Beginner` / `Intermediate` / `ExamSpeed`) for the active layout
+    /// and starts a fresh adaptive session reflecting the newly unlocked keys.
+    pub fn apply_starting_level(
+        &mut self,
+        layout: LayoutKind,
+        level: StartingLevel,
+    ) -> Result<BootstrapSnapshot, AksharError> {
+        self.settings.starting_level = level;
+        self.settings = self.storage.save_settings(&self.settings)?;
+        let persisted = self.storage.load_key_stats(layout)?;
+        let mut stats = reconcile_key_stats(layout, persisted);
+        apply_starting_level(&mut stats, level);
+        self.storage.upsert_key_stats(&stats)?;
+        if layout == self.layout {
+            self.key_stats = stats;
+        }
+        self.start_session(layout, Some(self.words_per_line))?;
+        self.bootstrap(Some(self.words_per_line))
     }
 
     fn build_snapshot(&self) -> SessionSnapshot {
@@ -742,6 +822,7 @@ impl SessionEngine {
             focus_keys: d.focus_keys.clone(),
             target_wpm: d.target_wpm,
             min_accuracy: d.min_accuracy,
+            stage_markers: d.stage_markers.clone(),
         });
         SessionSnapshot {
             session_id: self.session_id.clone(),
@@ -941,8 +1022,11 @@ impl SessionEngine {
             return Err(AksharError::SessionNotActive);
         }
         self.active = false;
-        if matches!(self.mode, PracticeMode::Adaptive | PracticeMode::WeakDrill) {
+        if matches!(self.mode, PracticeMode::Adaptive | PracticeMode::WeakDrill)
+            || self.settings.cross_mode_learning
+        {
             self.storage.upsert_key_stats(&self.key_stats)?;
+            self.storage.upsert_bigram_stats(&self.bigram_stats)?;
         }
         let snapshot = self.metrics.snapshot(None);
         if snapshot.keystrokes > 0 {
@@ -958,12 +1042,17 @@ impl SessionEngine {
     }
 
     pub fn update_settings(&mut self, settings: AppSettings) -> Result<AppSettings, AksharError> {
+        let prev_level = self.settings.starting_level;
         let saved = self.storage.save_settings(&settings)?;
         self.settings = saved.clone();
+        if saved.starting_level != prev_level {
+            apply_starting_level(&mut self.key_stats, saved.starting_level);
+        }
         for stat in &mut self.key_stats {
             crate::adaptive::recompute_scores(stat, &self.settings);
         }
         self.storage.upsert_key_stats(&self.key_stats)?;
+        self.reachable_keys = reachable_unlocked_keys(self.layout, &self.key_stats, &self.corpus);
         Ok(saved)
     }
 
@@ -973,6 +1062,15 @@ impl SessionEngine {
         } else {
             reconcile_key_stats(layout, self.storage.load_key_stats(layout)?)
         };
+        let mut top_weak_bigrams = if layout == self.layout {
+            self.bigram_stats.clone()
+        } else {
+            self.storage.load_bigram_stats(layout)?
+        };
+        top_weak_bigrams.retain(|b| b.hits + b.misses >= 2);
+        top_weak_bigrams.sort_by(|a, b| b.weakness_weight.total_cmp(&a.weakness_weight));
+        top_weak_bigrams.truncate(10);
+
         let recent_sessions = self.storage.list_typing_sessions(Some(layout), 50)?;
         let total_sessions = recent_sessions.len() as u32;
         let (avg_net_wpm, best_net_wpm, avg_accuracy) = if recent_sessions.is_empty() {
@@ -1009,6 +1107,7 @@ impl SessionEngine {
             jungle_max_stars: roadmap.total_max_stars,
             jungle_completed_lessons: roadmap.completed_lessons,
             jungle_total_lessons: roadmap.total_lessons,
+            top_weak_bigrams,
         })
     }
 
@@ -1072,11 +1171,15 @@ impl SessionEngine {
 
     pub fn reset_layout_progress(&mut self, layout: LayoutKind) -> Result<BootstrapSnapshot, AksharError> {
         self.storage.delete_key_stats_for_layout(layout)?;
+        self.storage.delete_bigram_stats_for_layout(layout)?;
         let fresh = reconcile_key_stats(layout, Vec::new());
         self.storage.upsert_key_stats(&fresh)?;
         if layout == self.layout {
             self.key_stats = fresh;
+            self.bigram_stats.clear();
         }
+        self.settings.starting_level = StartingLevel::Beginner;
+        self.settings = self.storage.save_settings(&self.settings)?;
         self.start_session(layout, Some(self.words_per_line))?;
         self.bootstrap(Some(self.words_per_line))
     }
@@ -1135,19 +1238,60 @@ impl SessionEngine {
         latency_ms: Option<f64>,
         is_correct: bool,
     ) -> Option<UnlockedKeyEvent> {
-        // Keep Smart Adaptive unlock progression isolated from Exam, Jungle, and Mini-Game runs.
-        if !matches!(self.mode, PracticeMode::Adaptive | PracticeMode::WeakDrill) {
-            return None;
-        }
         let key_id = expected_key_id?;
-        record_telemetry_and_check_unlock(
-            &mut self.key_stats,
-            key_id,
-            latency_ms,
-            is_correct,
-            &self.settings,
-            Some(&self.reachable_keys),
-        )
+
+        // Track active Jungle lesson focus-key accuracy regardless of cross_mode_learning setting.
+        if let Some(lesson) = &self.active_lesson
+            && matches!(self.mode, PracticeMode::Jungle | PracticeMode::MiniGame)
+            && lesson.focus_keys.iter().any(|fk| fk == key_id)
+        {
+            let entry = self.lesson_focus_stats.entry(key_id.to_string()).or_insert((0, 0));
+            if is_correct {
+                entry.0 += 1;
+            } else {
+                entry.1 += 1;
+            }
+        }
+
+        // Track 2-key bigram transitions when cross-mode learning is enabled or in Adaptive/Drill.
+        let is_adaptive_mode = matches!(self.mode, PracticeMode::Adaptive | PracticeMode::WeakDrill);
+        if is_adaptive_mode || self.settings.cross_mode_learning {
+            if let Some(prev) = self.last_telemetry_key.as_deref() {
+                record_bigram_telemetry(
+                    &mut self.bigram_stats,
+                    self.layout,
+                    prev,
+                    key_id,
+                    latency_ms,
+                    is_correct,
+                    &self.settings,
+                );
+            }
+            self.last_telemetry_key = Some(key_id.to_string());
+        }
+
+        if is_adaptive_mode {
+            return record_telemetry_and_check_unlock(
+                &mut self.key_stats,
+                key_id,
+                latency_ms,
+                is_correct,
+                &self.settings,
+                Some(&self.reachable_keys),
+            );
+        }
+
+        // Cross-mode learning updates Weak Key Radar without triggering Smart Adaptive unlock gates.
+        if self.settings.cross_mode_learning {
+            record_key_telemetry_only(
+                &mut self.key_stats,
+                key_id,
+                latency_ms,
+                is_correct,
+                &self.settings,
+            );
+        }
+        None
     }
 
     fn handle_space(&mut self, timestamp_ms: f64) -> Result<KeyEventDelta, AksharError> {
@@ -1206,8 +1350,11 @@ impl SessionEngine {
             self.active_typed.clear();
         }
 
-        if matches!(self.mode, PracticeMode::Adaptive | PracticeMode::WeakDrill) {
+        if matches!(self.mode, PracticeMode::Adaptive | PracticeMode::WeakDrill)
+            || self.settings.cross_mode_learning
+        {
             self.storage.upsert_key_stats(&self.key_stats)?;
+            self.storage.upsert_bigram_stats(&self.bigram_stats)?;
         }
         self.recount_uncorrected_errors();
         let (line_completed, next_line) = self.maybe_roll_line(timestamp_ms)?;
@@ -1316,6 +1463,7 @@ impl SessionEngine {
             let suffix = format!("l{}", self.line_index);
             self.persist_session_record(&snap, &suffix)?;
             self.storage.upsert_key_stats(&self.key_stats)?;
+            self.storage.upsert_bigram_stats(&self.bigram_stats)?;
         }
 
         self.lines_completed += 1;
@@ -1356,10 +1504,12 @@ impl SessionEngine {
         let words = match explicit {
             Some(w) => w,
             None => match self.mode {
-                PracticeMode::Adaptive => generate_adaptive_line(
+                PracticeMode::Adaptive => generate_adaptive_line_v2(
                     self.layout,
                     &self.key_stats,
+                    &self.bigram_stats,
                     &self.corpus,
+                    self.settings.adaptive_sub_mode,
                     self.words_per_line,
                     &mut r,
                 )
@@ -1416,12 +1566,17 @@ impl SessionEngine {
             .iter()
             .filter(|&&s| s == GraphemeStatus::Error)
             .count() as u32;
+        let committed_slots = self
+            .statuses
+            .iter()
+            .filter(|&&s| s != GraphemeStatus::Pending)
+            .count() as u32;
         if let Some(target) = self.graphemes.get(self.grapheme_index)
             && evaluate_grapheme(target, &self.active_typed) == GraphemeMatch::Mismatch
         {
             count += 1;
         }
-        self.metrics.set_uncorrected_errors(count);
+        self.metrics.set_progress_counts(committed_slots, count);
     }
 
     #[allow(clippy::too_many_arguments)]

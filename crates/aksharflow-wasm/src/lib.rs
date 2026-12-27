@@ -1,3 +1,4 @@
+use aksharflow_core::adaptive::StartingLevel;
 use aksharflow_core::keymap::{KeyInputEvent, LayoutKind, layout_keycaps};
 use aksharflow_core::session::SessionEngine;
 use aksharflow_core::storage::{AppSettings, MemoryStorage};
@@ -176,6 +177,20 @@ impl WasmEngine {
     pub fn reset_layout_progress(&mut self, layout: &str) -> Result<String, JsValue> {
         let layout = parse_layout(layout)?;
         let boot = self.inner.reset_layout_progress(layout).map_err(js_err)?;
+        json_ok(&boot)
+    }
+
+    pub fn apply_starting_level(&mut self, layout: &str, level: &str) -> Result<String, JsValue> {
+        let layout = parse_layout(layout)?;
+        let parsed_level = match level {
+            "intermediate" => StartingLevel::Intermediate,
+            "exam_speed" => StartingLevel::ExamSpeed,
+            _ => StartingLevel::Beginner,
+        };
+        let boot = self
+            .inner
+            .apply_starting_level(layout, parsed_level)
+            .map_err(js_err)?;
         json_ok(&boot)
     }
 

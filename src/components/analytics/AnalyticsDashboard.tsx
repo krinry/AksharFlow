@@ -12,6 +12,7 @@ export function AnalyticsDashboard() {
   const layout = useTypingStore((s) => s.layout);
   const uiLang = useTypingStore((s) => s.uiLang);
   const startWeakKeyDrill = useTypingStore((s) => s.startWeakKeyDrill);
+  const updateAdaptiveSettings = useTypingStore((s) => s.updateAdaptiveSettings);
   const setActiveTab = useTypingStore((s) => s.setActiveTab);
 
   const t = getDictionary(uiLang);
@@ -191,6 +192,46 @@ export function AnalyticsDashboard() {
           </Button>
         </section>
       </div>
+
+      {/* Slowest 2-Key Transitions (Bigram Sniper) */}
+      {(analytics?.top_weak_bigrams?.length ?? 0) > 0 && (
+        <section className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm sm:flex-row sm:items-center">
+          <div className="space-y-2">
+            <h2 className="text-sm font-bold">{t.analytics.weakBigramsTitle}</h2>
+            <div className="flex flex-wrap gap-2">
+              {(analytics?.top_weak_bigrams ?? []).slice(0, 8).map((bg) => (
+                <span
+                  key={bg.pair}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-200",
+                    isHindi
+                      ? "font-[family-name:var(--font-devanagari)] text-sm"
+                      : "font-mono",
+                  )}
+                >
+                  <span>{bg.pair.replace("+", "→")}</span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    {Math.round(bg.ema_latency_ms ?? 0)}ms
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void updateAdaptiveSettings({ adaptive_sub_mode: "bigram_sniper" }).then(() =>
+                setActiveTab("adaptive"),
+              );
+            }}
+          >
+            <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
+            {t.analytics.practiceWeakBigrams}
+          </Button>
+        </section>
+      )}
 
       {/* Session History Table */}
       <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
