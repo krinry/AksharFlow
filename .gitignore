@@ -26,6 +26,25 @@ dist/
 # Tauri generated schemas
 src-tauri/gen/schemas/
 
+# Generated analysis / knowledge graphs
+graphify-out/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
 # OS & Editors
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
