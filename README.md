@@ -14,15 +14,20 @@ Free, open-source, offline-first typing studio for **English (QWERTY)** and **Hi
 
 ## Architecture
 
+AksharFlow uses a **Core-First Multi-Host Monorepo**: all typing, IME, curriculum, adaptive, and storage logic lives in `crates/aksharflow-core`, so each UI host only implements presentation.
+
 - `crates/aksharflow-core`: Pure UI-agnostic Rust crate (`keymap`, `grapheme`, `curriculum`, `adaptive`, `corpus`, `metrics`, `session`, `storage`).
-- `src-tauri`: Tauri v2 desktop host exposing typed IPC commands via `tauri-specta`.
-- `src/`: React 19 + Vite + Tailwind CSS v4 + Zustand UI with bundled offline fonts (`Noto Sans Devanagari`, `JetBrains Mono`, `Inter`).
+- `src-tauri` + `src/`: **Primary host** — Tauri v2 desktop app with typed `tauri-specta` IPC and React 19 + Vite + Tailwind CSS v4 + Zustand UI (`Noto Sans Devanagari`, `JetBrains Mono`, `Inter`).
+- `apps/craftui`: **Alternate / experimental host** — standalone pure-Rust CraftUI desktop & WASM app over the same `aksharflow-core` engine (excluded from the root Cargo workspace so Tauri builds stay independent of the local `../Craftui` checkout).
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the multi-host contract and guide for adding new UI hosts.
 
 ## Prerequisites
 
 - **Rust** (`1.90+`, Edition 2024) & Cargo
 - **Node.js** (`20+`) & **pnpm** (`10+`)
 - **Tauri v2 Linux system libraries** (on Linux: `webkit2gtk-4.1`, `gtk+-3.0`)
+- *(Optional, CraftUI only)* Sibling `../Craftui` checkout for `apps/craftui`
 
 ## Development & Verification
 
@@ -30,11 +35,18 @@ Free, open-source, offline-first typing studio for **English (QWERTY)** and **Hi
 # Install frontend dependencies
 pnpm install
 
-# Launch desktop app in dev mode (hot-reloads Vite + Rust backend)
-pnpm tauri dev
+# Primary: Launch Tauri desktop app (hot-reloads Vite + Rust backend)
+pnpm tauri:dev
 
-# Run Rust core unit & integration tests + export Specta TypeScript bindings
+# Alternate: Launch CraftUI desktop app
+pnpm craftui:dev
+# (or: cargo run --manifest-path apps/craftui/Cargo.toml --features desktop)
+
+# Run Rust core + Tauri workspace tests & export Specta TypeScript bindings
 cargo test --workspace
+
+# Run CraftUI tests (requires sibling ../Craftui)
+pnpm craftui:test
 
 # Run frontend unit tests
 pnpm test
@@ -42,8 +54,11 @@ pnpm test
 # Typecheck & bundle frontend
 pnpm build
 
+# Run every test suite (core + Tauri + CraftUI + web)
+pnpm test:all
+
 # Build Tauri desktop application
-pnpm tauri build
+pnpm tauri:build
 ```
 
 ## Shortcuts
